@@ -4,9 +4,9 @@ title: A pond that generates itself
 date: 2026-10-27
 summary: >-
   A pond at eye level, built with three.js. Every page load grows a new one: the
-  shoreline, reeds, lily pads and trees out to a hazy horizon. The ripples come from
-  real water-wave physics, so a thrown pebble, the mallard and the pond yacht you steer
-  all leave rings and wakes that spread the way they would outdoors.
+  shape, the season, the light, the water and whoever lives there. The ripples come from
+  real water-wave physics, so a thrown pebble, a paddling duck or the pond yacht (when
+  there is one) all leave rings and wakes that spread the way they would outdoors.
 status: live
 tags: [three.js, simulation, procedural]
 href: /projects/water/

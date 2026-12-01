@@ -30,6 +30,10 @@ export interface PondSurfaceOptions {
   ripples: RippleField;
   sunDirection: THREE.Vector3;
   sunColor: THREE.Color;
+  /** Beer–Lambert absorption per world unit (RGB). */
+  absorption?: [number, number, number];
+  /** In-scattered radiance from suspended matter (linear RGB). */
+  scatter?: [number, number, number];
   lite: boolean;
 }
 
@@ -232,9 +236,9 @@ export function createPondSurface(options: PondSurfaceOptions): PondSurface {
     uSunDirection: { value: options.sunDirection.clone().normalize() },
     uSunColor: { value: options.sunColor.clone() },
     // Per world unit (0.5 m). Pond water: humic stain and algae absorb blue and red, pass green.
-    uAbsorption: { value: new THREE.Vector3(2.1, 1.05, 1.6) },
+    uAbsorption: { value: new THREE.Vector3(...(options.absorption ?? [2.1, 1.05, 1.6])) },
     // Light scattered back out by suspended silt and algae (linear radiance).
-    uScatter: { value: new THREE.Vector3(0.022, 0.045, 0.03) },
+    uScatter: { value: new THREE.Vector3(...(options.scatter ?? [0.022, 0.045, 0.03])) },
   };
 
   const waterMaterial = new THREE.ShaderMaterial({

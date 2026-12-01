@@ -1,14 +1,16 @@
-// Interactive water world: a procedurally generated pond with a wave-equation surface,
-// fish, a duck, a sailboat and wandering wildlife. Shared by the homepage hero (lite)
+// Interactive water world: a procedurally generated pond with physically based water,
+// fish, waterfowl, a heron, dragonflies and sometimes a boat. Shared by the homepage hero (lite)
 // and the full experiment page.
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { HDRLoader } from "three/addons/loaders/HDRLoader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
-import { createMallard, createPondYacht } from "./models";
+import { createPondYacht } from "./models";
+import { createRecipe, type WorldRecipe } from "./recipe";
 import { createRippleField } from "./ripples";
 import { createSplashSystem } from "./splash";
 import { createPondSurface } from "./surface";
+import { createWildlife } from "./wildlife";
 import { buildMeadow, createLeafCards } from "./meadow";
 
 export interface WaterWorldOptions {
@@ -21,7 +23,7 @@ export interface WaterWorldOptions {
   lite?: boolean;
   /** Slowly orbit the camera when nobody is dragging. Defaults to `lite`. */
   autoOrbit?: boolean;
-  /** Initial wind, 0–1. */
+  /** Initial wind, 0–1. Defaults to whatever this visit's weather rolled. */
   wind?: number;
   onUnsupported?: () => void;
 }
@@ -30,6 +32,13 @@ export interface WaterWorld {
   dispose(): void;
   dropStone(): void;
   setWind(value: number): void;
+  /** Starting wind, 0–1. */
+  wind: number;
+  /** Whether this visit has a boat to sail. */
+  hasBoat: boolean;
+  /** One line describing what this visit rolled. */
+  summary: string;
+  recipe: WorldRecipe;
 }
 
 export function createWaterWorld(options: WaterWorldOptions): WaterWorld | null {
@@ -54,11 +63,14 @@ export function createWaterWorld(options: WaterWorldOptions): WaterWorld | null 
   }
 
   const scene = new THREE.Scene();
-  const poolWidth = THREE.MathUtils.randFloat(15, 21);
-  const poolDepth = THREE.MathUtils.randFloat(12, 18);
+  // Every visit rolls a different pond: shape, season, light, water, plants and wildlife.
+  const recipe = createRecipe();
+  const { flora, fauna } = recipe;
+  const poolWidth = recipe.pond.width;
+  const poolDepth = recipe.pond.depth;
   const poolBack = -poolDepth / 2;
   const poolFront = poolDepth / 2;
-  const poolFloor = -THREE.MathUtils.randFloat(3.1, 4.1);
+  const poolFloor = recipe.pond.floor;
   const poolTop = THREE.MathUtils.randFloat(0.95, 1.3);
   const shorelineWidths = {
     back: THREE.MathUtils.randFloat(4, 7.5),
@@ -68,15 +80,13 @@ export function createWaterWorld(options: WaterWorldOptions): WaterWorld | null 
   };
   const shorelinePhase = Math.random() * Math.PI * 2;
   const shorelineSecondPhase = Math.random() * Math.PI * 2;
-  const poolShapePhase = Math.random() * Math.PI * 2;
-  const poolShapeStrength = THREE.MathUtils.randFloat(0.08, 0.17);
   const worldWidth = poolWidth + Math.max(shorelineWidths.left, shorelineWidths.right) * poolWidth / Math.min(poolWidth, poolDepth) * 2 + 4;
   const worldDepth = poolDepth + Math.max(shorelineWidths.back, shorelineWidths.front) * poolDepth / Math.min(poolWidth, poolDepth) * 2 + 4;
   const worldSpan = Math.max(worldWidth, worldDepth);
   function poolShapeFactor(angle: number) {
-    return 1 +
-      Math.sin(angle * 2 + poolShapePhase) * poolShapeStrength +
-      Math.sin(angle * 3 - poolShapePhase * 0.7) * poolShapeStrength * 0.32;
+    let factor = 1;
+    for (const harmonic of recipe.pond.harmonics) factor += Math.sin(angle * harmonic.n + harmonic.phase) * harmonic.amplitude;
+    return factor;
   }
   function shoreShapeFactor(angle: number) {
     const directionalWidth = (Math.abs(Math.cos(angle)) * (Math.cos(angle) > 0 ? shorelineWidths.right : shorelineWidths.left) +
@@ -167,13 +177,19 @@ export function createWaterWorld(options: WaterWorldOptions): WaterWorld | null 
     geometry.computeVertexNormals();
     return geometry;
   }
-  scene.fog = new THREE.Fog(0xc2ccca, worldSpan * 1.1, worldSpan * 7);
+  scene.fog = new THREE.Fog(recipe.light.fogColor, worldSpan * recipe.light.fogNear, worldSpan * recipe.light.fogFar);
   const camera = new THREE.PerspectiveCamera(52, 1, 0.1, 600);
   const cameraTarget = new THREE.Vector3(0, -1.2, 0);
   // Stand on the bank, just back from the water's widest reach, at roughly eye height.
-  const bankRadius = Math.max(poolWidth, poolDepth) * 0.5 * (1 + poolShapeStrength * 1.3) + 2.2;
+  let pondReach = 0;
+  for (let step = 0; step < 360; step++) {
+    const angle = (step / 360) * Math.PI * 2;
+    const edge = poolPoint(angle);
+    pondReach = Math.max(pondReach, Math.hypot(edge.x, edge.z));
+  }
+  const bankRadius = pondReach + 2.2;
   // The homepage hero sits a little higher and further back so the reeds don't fill the frame.
-  const cameraOffset = new THREE.Vector3(0.56, 0, 0.83).normalize()
+  const cameraOffset = new THREE.Vector3(Math.cos(recipe.viewAngle), 0, Math.sin(recipe.viewAngle))
     .multiplyScalar(bankRadius + (lite ? 1.6 : 0))
     .setY(lite ? 5.6 : 3.6);
   camera.position.copy(cameraTarget).add(cameraOffset);
@@ -186,19 +202,28 @@ export function createWaterWorld(options: WaterWorldOptions): WaterWorld | null 
   const environmentContext = environmentCanvas.getContext("2d");
   if (!environmentContext) throw new Error("The environment lighting map could not be created.");
   const skyGradient = environmentContext.createLinearGradient(0, 0, 0, environmentCanvas.height);
-  skyGradient.addColorStop(0, "#607f99");
-  skyGradient.addColorStop(0.38, "#a9c2c8");
-  skyGradient.addColorStop(0.52, "#e6d9bb");
-  skyGradient.addColorStop(0.62, "#82937a");
-  skyGradient.addColorStop(1, "#344b3b");
+  const sky = recipe.light.sky;
+  skyGradient.addColorStop(0, sky.zenith);
+  skyGradient.addColorStop(0.38, new THREE.Color(sky.zenith).lerp(new THREE.Color(sky.horizon), 0.55).getStyle());
+  skyGradient.addColorStop(0.52, sky.horizon);
+  skyGradient.addColorStop(0.62, new THREE.Color(sky.ground).lerp(new THREE.Color(sky.horizon), 0.45).getStyle());
+  skyGradient.addColorStop(1, sky.ground);
   environmentContext.fillStyle = skyGradient;
   environmentContext.fillRect(0, 0, environmentCanvas.width, environmentCanvas.height);
-  const sunGlow = environmentContext.createRadialGradient(122, 70, 5, 122, 70, 95);
-  sunGlow.addColorStop(0, "rgba(255, 242, 210, 0.9)");
-  sunGlow.addColorStop(0.18, "rgba(255, 232, 190, 0.32)");
-  sunGlow.addColorStop(1, "rgba(255, 232, 190, 0)");
-  environmentContext.fillStyle = sunGlow;
-  environmentContext.fillRect(20, 0, 204, 180);
+  // Equirectangular placement matching three.js: u = atan2(z, x)/2π + 0.5, v = asin(y)/π + 0.5.
+  const sunDirection = recipe.light.sunDirection.clone();
+  const sunU = Math.atan2(sunDirection.z, sunDirection.x) / (Math.PI * 2) + 0.5;
+  const sunV = Math.asin(sunDirection.y) / Math.PI + 0.5;
+  const glowX = sunU * environmentCanvas.width;
+  const glowY = (1 - sunV) * environmentCanvas.height;
+  for (const offset of [-environmentCanvas.width, 0, environmentCanvas.width]) {
+    const sunGlow = environmentContext.createRadialGradient(glowX + offset, glowY, 5, glowX + offset, glowY, 95);
+    sunGlow.addColorStop(0, sky.glow);
+    sunGlow.addColorStop(0.18, sky.glow.replace(/[\d.]+\)$/, "0.32)"));
+    sunGlow.addColorStop(1, sky.glow.replace(/[\d.]+\)$/, "0)"));
+    environmentContext.fillStyle = sunGlow;
+    environmentContext.fillRect(glowX + offset - 100, glowY - 100, 200, 200);
+  }
   const environmentTexture = new THREE.CanvasTexture(environmentCanvas);
   environmentTexture.mapping = THREE.EquirectangularReflectionMapping;
   environmentTexture.colorSpace = THREE.SRGBColorSpace;
@@ -228,10 +253,10 @@ export function createWaterWorld(options: WaterWorldOptions): WaterWorld | null 
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.VSMShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.12;
-  scene.add(new THREE.HemisphereLight(0xcfe0ec, 0x4b4a33, 1.15));
-  const poolLight = new THREE.DirectionalLight(0xffe0b5, 3.1);
-  poolLight.position.set(-0.46, 0.42, -0.65).normalize().multiplyScalar(32);
+  renderer.toneMappingExposure = recipe.light.exposure;
+  scene.add(new THREE.HemisphereLight(recipe.light.skyColor, recipe.light.groundColor, recipe.light.hemisphereIntensity));
+  const poolLight = new THREE.DirectionalLight(recipe.light.sunColor, recipe.light.sunIntensity);
+  poolLight.position.copy(sunDirection).multiplyScalar(32);
   poolLight.castShadow = true;
   poolLight.shadow.mapSize.set(2048, 2048);
   poolLight.shadow.camera.left = -worldSpan * 0.62;
@@ -412,7 +437,7 @@ export function createWaterWorld(options: WaterWorldOptions): WaterWorld | null 
   grassTexture.repeat.set(2.5, 2.5);
   grassTexture.anisotropy = renderer.capabilities.getMaxAnisotropy();
   const grassMaterials = [
-    new THREE.MeshStandardMaterial({ color: 0xffffff, map: grassTexture, roughness: 1 }),
+    new THREE.MeshStandardMaterial({ color: { spring: 0xf2ffe6, summer: 0xffffff, "late summer": 0xe8dcae, autumn: 0xd8c49a }[recipe.season], map: grassTexture, roughness: 1 }),
     new THREE.MeshStandardMaterial({ color: 0xc3cf9f, map: grassTexture, roughness: 0.98 }),
     new THREE.MeshStandardMaterial({ color: 0x91a67f, map: grassTexture, roughness: 0.98 }),
   ];
@@ -586,8 +611,8 @@ export function createWaterWorld(options: WaterWorldOptions): WaterWorld | null 
   const shorelineGrass: THREE.Mesh[] = [];
   const landArea = landZones.reduce((area, zone) => area + zone.width * zone.depth, 0);
   const landAreaScale = Math.min(1.8, landArea / 330);
-  const treeCount = THREE.MathUtils.randInt(Math.round(6 * landAreaScale), Math.round(9 * landAreaScale));
-  const bushCount = THREE.MathUtils.randInt(Math.round(28 * landAreaScale), Math.round(36 * landAreaScale));
+  const treeCount = Math.round(THREE.MathUtils.randInt(Math.round(6 * landAreaScale), Math.round(9 * landAreaScale)) * flora.shoreTrees);
+  const bushCount = Math.round(THREE.MathUtils.randInt(Math.round(28 * landAreaScale), Math.round(36 * landAreaScale)) * flora.shoreBushes);
   const grassTuftCount = 0;
 
   function randomLandPoint(zoneIndex: number, margin = 0.55) {
@@ -665,7 +690,7 @@ export function createWaterWorld(options: WaterWorldOptions): WaterWorld | null 
     parent.add(clusters);
   }
 
-  const shoreLeafCards = { cards: createLeafCards(), lite };
+  const shoreLeafCards = { cards: createLeafCards(flora.leafHue), lite };
   disposableResources.push(shoreLeafCards.cards.geometry, shoreLeafCards.cards.material, shoreLeafCards.cards.texture);
   for (let index = 0; index < treeCount; index++) {
     const zoneIndex = index % landZones.length;
@@ -693,7 +718,7 @@ export function createWaterWorld(options: WaterWorldOptions): WaterWorld | null 
     trunk.position.y = 1.1;
     const crownCards = shoreLeafCards.lite ? 70 : 110;
     const crown = new THREE.InstancedMesh(shoreLeafCards.cards.geometry, shoreLeafCards.cards.material, crownCards);
-    const crownTint = new THREE.Color(foliageColors[Math.floor(Math.random() * foliageColors.length)]).multiplyScalar(1.7);
+    const crownTint = new THREE.Color(flora.crownGreens[Math.floor(Math.random() * flora.crownGreens.length)]).multiplyScalar(1.7);
     shoreLeafCards.cards.fill(crown, 0, crownCards, 0, THREE.MathUtils.randFloat(2.5, 2.9), 0,
       THREE.MathUtils.randFloat(1.1, 1.45), THREE.MathUtils.randFloat(1.9, 2.4), 0.85, crownTint);
     crown.frustumCulled = false;
@@ -778,6 +803,7 @@ export function createWaterWorld(options: WaterWorldOptions): WaterWorld | null 
     makeRadialGeometry,
     groundMaterial: grassMaterials[0],
     cameraRadius: bankRadius,
+    flora,
   });
   disposableResources.push(...meadow.resources);
 
@@ -1087,32 +1113,19 @@ export function createWaterWorld(options: WaterWorldOptions): WaterWorld | null 
   disposableResources.push(sphereGeometry, sphereMaterial);
   const sphereRadius = 1.3;
 
-  const mallard = createMallard();
-  const duck = mallard.group;
-  const duckBody = mallard.body;
-  const duckHead = mallard.head;
-  const duckWings = mallard.wings;
-  const duckFeet = mallard.feet;
-  duck.position.set(3.1, 0, -4.4);
-  scene.add(duck);
-  disposableResources.push(...mallard.resources);
-  let duckWakeTimer = 0;
-  let duckVelocityX = 0;
-  let duckVelocityZ = 0;
-  type DuckBehavior = "cruise" | "dabble" | "rest";
-  let duckBehavior: DuckBehavior = "cruise";
-  let duckBehaviorTimer = 3.5;
-  let duckTargetX = 1.7;
-  let duckTargetZ = -2.6;
-  let duckHeadDip = 0;
-
   // A classic wooden pond yacht, about 1.2 m overall.
   const yacht = createPondYacht();
   const sailboat = yacht.group;
   sailboat.position.set(1.8, 0, 2.2);
   sailboat.scale.setScalar(1.3);
-  sailboat.rotation.y = -0.35;
-  scene.add(sailboat);
+  {
+    const angle = Math.random() * Math.PI * 2;
+    const start = poolPoint(angle, poolShapeFactor(angle) * THREE.MathUtils.randFloat(0.2, 0.55));
+    sailboat.position.set(start.x, 0, start.z);
+  }
+  sailboat.rotation.y = Math.random() * Math.PI * 2;
+  const hasBoat = fauna.boat;
+  if (hasBoat) scene.add(sailboat);
   disposableResources.push(...yacht.resources);
 
   const sailboatKeys = new Set<string>();
@@ -1121,7 +1134,6 @@ export function createWaterWorld(options: WaterWorldOptions): WaterWorld | null 
   const sailboatForwardVelocity = new THREE.Vector3();
   const sailboatLateralVelocity = new THREE.Vector3();
   let sailboatTurnRate = 0;
-  const duckPlanarVelocity = new THREE.Vector3();
   const collisionNormal = new THREE.Vector3();
   const collisionOffset = new THREE.Vector3();
   let sailboatWakeTimer = 0;
@@ -1185,7 +1197,7 @@ export function createWaterWorld(options: WaterWorldOptions): WaterWorld | null 
   const fishAgents: FishAgent[] = [];
   const fishResourceMaterials: THREE.Material[] = [];
   const fishResourceGeometries: THREE.BufferGeometry[] = [];
-  const fishCount = THREE.MathUtils.randInt(7, 11);
+  const fishCount = fauna.fish;
   let fishJumpTimer = THREE.MathUtils.randFloat(20, 42);
 
   function makeFinGeometry(points: Array<[number, number, number]>) {
@@ -1392,10 +1404,13 @@ export function createWaterWorld(options: WaterWorldOptions): WaterWorld | null 
   let visibleTreeCount = shorelineTrees.length;
   let visibleBushCount = shorelineBushes.length;
 
+  let describedInhabitants: string[] = [];
   function updateCanvasDescription() {
     canvas.setAttribute(
       "aria-label",
-      `A pond at eye level, generated for this visit: a ${poolWidth.toFixed(1)} by ${poolDepth.toFixed(1)} unit basin with reeds, lily pads, ${visibleTreeCount} trees and ${visibleBushCount} bushes, a meadow running out to a wooded horizon, a mallard, ${fishCount} fish (${fishTypeSummary}) and a small sailboat. Use the arrow keys to sail, drag to look around, or click the water to throw a pebble.`,
+      `${/^[aeiou]/.test(recipe.pond.kind) ? "An" : "A"} ${recipe.pond.kind} pond at eye level, generated for this visit: ${recipe.season}, ${recipe.weather}, ${recipe.water.name} water, ${visibleTreeCount} trees and ${visibleBushCount} bushes on the bank and a meadow running out to a wooded horizon. ` +
+      `On and in the water: ${[...describedInhabitants, `${fishCount} fish (${fishTypeSummary})`, ...(hasBoat ? ["a pond yacht"] : [])].join(", ")}. ` +
+      `${hasBoat ? "Use the arrow keys to sail, drag" : "Drag"} to look around, or click the water to throw a pebble.`,
     );
   }
 
@@ -1451,10 +1466,36 @@ export function createWaterWorld(options: WaterWorldOptions): WaterWorld | null 
     return instance;
   }
 
+  // Turn the downloaded sky so its sun sits where this visit's sun is.
+  function alignSkyToSun(environment: THREE.DataTexture) {
+    const { data, width, height } = environment.image as { data: ArrayLike<number>; width: number; height: number };
+    const half = data instanceof Uint16Array;
+    const read = (index: number) => (half ? THREE.DataUtils.fromHalfFloat(data[index]) : data[index]);
+    let brightest = 0;
+    let brightestX = 0;
+    for (let y = 0; y < height; y += 2) {
+      for (let x = 0; x < width; x += 2) {
+        const index = (y * width + x) * 4;
+        const luminance = read(index) * 0.2126 + read(index + 1) * 0.7152 + read(index + 2) * 0.0722;
+        if (luminance > brightest) {
+          brightest = luminance;
+          brightestX = x;
+        }
+      }
+    }
+    const skySunAzimuth = ((brightestX + 0.5) / width - 0.5) * Math.PI * 2;
+    const targetAzimuth = Math.atan2(sunDirection.z, sunDirection.x);
+    const rotation = skySunAzimuth - targetAzimuth;
+    scene.environmentRotation.set(0, rotation, 0);
+    scene.backgroundRotation.set(0, rotation, 0);
+  }
+
   async function loadLandscapeAssets() {
     const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
     const results = await Promise.allSettled([
-      new HDRLoader().loadAsync("/assets/polyhaven/hdri/autumn_field_puresky_1k.hdr"),
+      recipe.light.useSkyHdr
+        ? new HDRLoader().loadAsync("/assets/polyhaven/hdri/autumn_field_puresky_1k.hdr")
+        : Promise.resolve(null),
       loader.loadAsync("/assets/polyhaven/models/shrub_02.glb"),
       loader.loadAsync("/assets/polyhaven/models/shrub_03.glb"),
       loader.loadAsync("/assets/polyhaven/models/shrub_04.glb"),
@@ -1462,14 +1503,15 @@ export function createWaterWorld(options: WaterWorldOptions): WaterWorld | null 
     const failures: unknown[] = [];
 
     const [environmentResult, ...shrubResults] = results;
-    if (environmentResult.status === "fulfilled") {
+    if (environmentResult.status === "fulfilled" && environmentResult.value) {
       const environment = environmentResult.value;
       environment.mapping = THREE.EquirectangularReflectionMapping;
+      alignSkyToSun(environment);
       scene.environment = environment;
       scene.background = environment;
       scene.backgroundBlurriness = 0.03;
       disposableResources.push(environment);
-    } else {
+    } else if (environmentResult.status === "rejected") {
       failures.push(environmentResult.reason);
     }
 
@@ -1517,7 +1559,6 @@ export function createWaterWorld(options: WaterWorldOptions): WaterWorld | null 
     hint.textContent = "Detailed landscape assets couldn't load; generated scenery is still active. " + hint.textContent;
   });
 
-  const sunDirection = new THREE.Vector3(-0.46, 0.42, -0.65).normalize();
   const waterGeometry = makeRadialGeometry(
     () => 0,
     (angle) => poolShapeFactor(angle) + 0.015,
@@ -1551,7 +1592,9 @@ export function createWaterWorld(options: WaterWorldOptions): WaterWorld | null 
     edgeFade: waterEdgeFade,
     ripples,
     sunDirection,
-    sunColor: new THREE.Color(0xffe0b5).multiplyScalar(3.1),
+    sunColor: new THREE.Color(recipe.light.sunColor).multiplyScalar(recipe.light.sunIntensity),
+    absorption: recipe.water.absorption,
+    scatter: recipe.water.scatter,
     lite,
   });
   const splash = createSplashSystem({
@@ -1560,9 +1603,26 @@ export function createWaterWorld(options: WaterWorldOptions): WaterWorld | null 
     floorAt: poolFloorHeight,
     addRipple: (x, z, kind, strength) => ripples.add(x, z, kind, strength),
   });
+  const wildlife = createWildlife({
+    scene,
+    fauna,
+    poolWidth,
+    poolDepth,
+    viewAngle: recipe.viewAngle,
+    heightAt: (x, z) => surface.heightAt(x, z),
+    floorAt: poolFloorHeight,
+    poolShapeFactor,
+    poolPoint,
+    keepInsidePool,
+    addRipple: (x, z, kind, strength) => ripples.add(x, z, kind, strength),
+    boat: hasBoat ? { position: sailboat.position, radius: 1.3 } : null,
+  });
+  disposableResources.push(...wildlife.resources);
+  describedInhabitants = wildlife.inhabitants;
+  updateCanvasDescription();
 
   let frame = 0;
-  let wind = options.wind ?? 0.38;
+  let wind = options.wind ?? recipe.wind;
   let elapsed = 0;
   let previousFrameTime = 0;
   let animationFrame = 0;
@@ -1727,148 +1787,20 @@ export function createWaterWorld(options: WaterWorldOptions): WaterWorld | null 
     sphere.rotation.z -= (sphereVelocity.x / sphereRadius) * delta;
   }
 
-  function chooseDuckBehavior() {
-    const choice = Math.random();
-    duckBehavior = choice < 0.26 ? "dabble" : choice < 0.43 ? "rest" : "cruise";
-    duckBehaviorTimer = duckBehavior === "dabble"
-      ? 2.2 + Math.random() * 2.4
-      : duckBehavior === "rest"
-        ? 1.2 + Math.random() * 2.1
-        : 4.5 + Math.random() * 6;
-
-    if (duckBehavior === "cruise") {
-      duckTargetX = THREE.MathUtils.randFloat(-poolWidth * 0.34, poolWidth * 0.34);
-      duckTargetZ = THREE.MathUtils.randFloat(poolBack + 2.1, poolFront - 2.1);
-    }
-  }
-
-  function updateDuck(delta: number) {
-    const previousX = duck.position.x;
-    const previousZ = duck.position.z;
-    duckBehaviorTimer -= delta;
-    if (duckBehaviorTimer <= 0) chooseDuckBehavior();
-
-    let desiredX = 0;
-    let desiredZ = 0;
-    if (duckBehavior === "cruise") {
-      let avoidX = 0;
-      let avoidZ = 0;
-      const sphereDistanceX = duck.position.x - sphere.position.x;
-      const sphereDistanceZ = duck.position.z - sphere.position.z;
-      const sphereDistance = Math.hypot(sphereDistanceX, sphereDistanceZ);
-      const avoidDistance = sphereEnabled ? sphereRadius + 1.2 : 0;
-      if (sphereDistance < avoidDistance && sphereDistance > 0.001) {
-        const avoidance = (avoidDistance - sphereDistance) / avoidDistance;
-        avoidX = (sphereDistanceX / sphereDistance) * avoidance;
-        avoidZ = (sphereDistanceZ / sphereDistance) * avoidance;
-      }
-
-      const targetX = clamp(duckTargetX + avoidX * 2.5, -poolWidth * 0.38, poolWidth * 0.38);
-      const targetZ = clamp(duckTargetZ + avoidZ * 2.5, poolBack + 1.7, poolFront - 1.7);
-      const directionX = targetX - duck.position.x;
-      const directionZ = targetZ - duck.position.z;
-      const distance = Math.hypot(directionX, directionZ);
-      const cruiseSpeed = Math.min(0.68, distance * 0.3);
-      if (distance < 0.65) {
-        duckBehaviorTimer = 0;
-      } else {
-        desiredX = (directionX / distance) * cruiseSpeed;
-        desiredZ = (directionZ / distance) * cruiseSpeed;
-      }
-    } else if (duckBehavior === "dabble") {
-      desiredX = duckVelocityX * 0.24;
-      desiredZ = duckVelocityZ * 0.24;
-    }
-
-    const currentSpeed = Math.hypot(duckVelocityX, duckVelocityZ);
-    if (duckBehavior === "cruise" && currentSpeed > 0.05) {
-      const avoidanceSpeed = Math.min(0.34, currentSpeed * 0.7);
-      const avoidX = duck.position.x - sphere.position.x;
-      const avoidZ = duck.position.z - sphere.position.z;
-      const avoidDistance = Math.hypot(avoidX, avoidZ);
-      if (sphereEnabled && avoidDistance < sphereRadius + 1.2 && avoidDistance > 0.001) {
-        desiredX += (avoidX / avoidDistance) * avoidanceSpeed;
-        desiredZ += (avoidZ / avoidDistance) * avoidanceSpeed;
-      }
-    }
-
-    const desiredSpeed = Math.hypot(desiredX, desiredZ);
-    const speedLimit = duckBehavior === "cruise" ? 0.72 : 0.22;
-    const targetSpeed = Math.min(desiredSpeed, speedLimit);
-    if (desiredSpeed > 0.025) {
-      duck.rotation.y = turnToward(duck.rotation.y, Math.atan2(desiredX, -desiredZ), 1.15 * delta);
-    }
-    const velocity = THREE.MathUtils.damp(currentSpeed, targetSpeed, duckBehavior === "cruise" ? 0.85 : 0.55, delta);
-    duckVelocityX = Math.sin(duck.rotation.y) * velocity;
-    duckVelocityZ = -Math.cos(duck.rotation.y) * velocity;
-
-    duck.position.x += duckVelocityX * delta;
-    duck.position.z += duckVelocityZ * delta;
-    keepInsidePool(duck.position, 0.7);
-    const minX = -poolWidth / 2 + 1.2;
-    const maxX = poolWidth / 2 - 1.2;
-    const minZ = poolBack + 1.2;
-    const maxZ = poolFront - 1.2;
-    if (duck.position.x < minX || duck.position.x > maxX) {
-      duck.position.x = clamp(duck.position.x, minX, maxX);
-      duckVelocityX = 0;
-      duckBehaviorTimer = 0;
-    }
-    if (duck.position.z < minZ || duck.position.z > maxZ) {
-      duck.position.z = clamp(duck.position.z, minZ, maxZ);
-      duckVelocityZ = 0;
-      duckBehaviorTimer = 0;
-    }
-    duckHeadDip = THREE.MathUtils.damp(duckHeadDip, duckBehavior === "dabble" ? 1 : 0, 1.7, delta);
-    duck.position.y = sampleWaveHeight(duck.position.x, duck.position.z) +
-      Math.sin(elapsed * 1.7 + duck.position.x) * 0.004;
-    duck.rotation.x = Math.sin(elapsed * 1.5 + duck.position.z) * 0.01;
-    // Dabbling ducks upend: head under, tail straight up.
-    duckBody.rotation.x = -duckHeadDip * 1.25;
-    duck.rotation.z = THREE.MathUtils.clamp(-duckVelocityX * 0.055, -0.035, 0.035) +
-      Math.sin(elapsed * 1.1 + duck.position.x) * 0.012;
-    duckHead.rotation.x = -duckHeadDip * 0.5 + Math.sin(elapsed * 1.2) * 0.04;
-    duckHead.rotation.z = Math.sin(elapsed * 0.65 + duck.position.x) * 0.028;
-    duckWings[0].rotation.z = -0.55 + Math.sin(elapsed * 1.7) * 0.01;
-    duckWings[1].rotation.z = 0.55 - Math.sin(elapsed * 1.7) * 0.01;
-    const paddle = Math.sin(elapsed * (duckBehavior === "cruise" ? 5.4 : 2.7)) *
-      Math.min(velocity / 0.28, duckBehavior === "dabble" ? 0.45 : 1);
-    duckFeet[0].rotation.x = paddle * 0.7;
-    duckFeet[1].rotation.x = -paddle * 0.7;
-
-    const distance = Math.hypot(duck.position.x - previousX, duck.position.z - previousZ);
-    duckWakeTimer += delta;
-    // A moving breast pushes out a little bow wave; a train of these forms the V wake.
-    const duckSpeed = distance / Math.max(delta, 1e-3);
-    if (duckWakeTimer >= 0.16 && duckSpeed > 0.04) {
-      const wakeX = duck.position.x + Math.sin(duck.rotation.y) * 0.26;
-      const wakeZ = duck.position.z - Math.cos(duck.rotation.y) * 0.26;
-      disturbWaterAt(wakeX, wakeZ, clamp(duckSpeed * 0.12, 0.01, 0.07));
-      duckWakeTimer = 0;
-    }
-    if (duckBehavior === "dabble" && duckHeadDip > 0.6 && Math.random() < delta * 1.5) {
-      ripples.add(
-        duck.position.x + Math.sin(duck.rotation.y) * 0.3,
-        duck.position.z - Math.cos(duck.rotation.y) * 0.3,
-        "droplet",
-        0.15,
-      );
-    }
-  }
-
   function updateSailboat(delta: number) {
     const throttle = Number(sailboatKeys.has("ArrowUp")) - Number(sailboatKeys.has("ArrowDown"));
     const steering = Number(sailboatKeys.has("ArrowRight")) - Number(sailboatKeys.has("ArrowLeft"));
     const windPower = 0.3 + wind * 0.7;
-    sailboatForward.set(Math.sin(sailboat.rotation.y), 0, -Math.cos(sailboat.rotation.y));
+    // The hull faces local −z, so heading h points along (−sin h, −cos h).
+    sailboatForward.set(-Math.sin(sailboat.rotation.y), 0, -Math.cos(sailboat.rotation.y));
     const forwardSpeed = sailboatVelocity.dot(sailboatForward);
     const steeringAuthority = 0.08 + Math.min(Math.abs(forwardSpeed) / 2, 1) * 1.1;
-    const targetTurnRate = steering * steeringAuthority * Math.sign(forwardSpeed || 1);
+    const targetTurnRate = -steering * steeringAuthority * Math.sign(forwardSpeed || 1);
     sailboatTurnRate = THREE.MathUtils.damp(sailboatTurnRate, targetTurnRate, 4.5, delta);
     sailboat.rotation.y += sailboatTurnRate * delta;
     yacht.rudder.rotation.y = -steering * 0.42;
 
-    sailboatForward.set(Math.sin(sailboat.rotation.y), 0, -Math.cos(sailboat.rotation.y));
+    sailboatForward.set(-Math.sin(sailboat.rotation.y), 0, -Math.cos(sailboat.rotation.y));
     sailboatVelocity.addScaledVector(sailboatForward, throttle * 2.2 * windPower * delta);
     sailboatForwardVelocity.copy(sailboatForward).multiplyScalar(sailboatVelocity.dot(sailboatForward));
     sailboatLateralVelocity.copy(sailboatVelocity).sub(sailboatForwardVelocity);
@@ -1906,7 +1838,7 @@ export function createWaterWorld(options: WaterWorldOptions): WaterWorld | null 
     sailboat.rotation.x = Math.sin(elapsed * 1.3 + sailboat.position.x) * 0.006;
     // Heel to leeward with the breeze, plus a little into turns.
     const heel = 0.04 + wind * 0.16 + Math.sin(elapsed * 0.7) * 0.012 * (0.4 + wind);
-    sailboat.rotation.z = -heel - sailboatTurnRate * Math.min(Math.abs(forwardSpeed), 1.5) * 0.025;
+    sailboat.rotation.z = -heel + sailboatTurnRate * Math.min(Math.abs(forwardSpeed), 1.5) * 0.025;
     yacht.update(elapsed, wind, heel);
 
     sailboatWakeTimer += delta;
@@ -2043,84 +1975,10 @@ export function createWaterWorld(options: WaterWorldOptions): WaterWorld | null 
   }
 
   function updateWaterCollisions() {
-    duckPlanarVelocity.set(duckVelocityX, 0, duckVelocityZ);
-    const boatDuckImpulse = resolveWaterCollision(
-      sailboat.position,
-      sailboatVelocity,
-      0.78,
-      1.5,
-      duck.position,
-      duckPlanarVelocity,
-      0.5,
-      0.55,
-      0.14,
-    );
-    let collisionImpulse = boatDuckImpulse;
-    let impactX = (sailboat.position.x + duck.position.x) * 0.5;
-    let impactZ = (sailboat.position.z + duck.position.z) * 0.5;
-
-    let boatBallImpulse = 0;
-    let duckBallImpulse = 0;
-    if (sphereEnabled && !sphereDragging) {
-      const boatBallRadius = sphereRadiusAtHeight(sailboat.position.y + 0.34);
-      if (boatBallRadius > 0) {
-        boatBallImpulse = resolveWaterCollision(
-          sailboat.position,
-          sailboatVelocity,
-          0.78,
-          1.5,
-          sphere.position,
-          sphereVelocity,
-          boatBallRadius,
-          3.2,
-          0.2,
-        );
-      }
-
-      if (boatBallImpulse > collisionImpulse) {
-        collisionImpulse = boatBallImpulse;
-        impactX = (sailboat.position.x + sphere.position.x) * 0.5;
-        impactZ = (sailboat.position.z + sphere.position.z) * 0.5;
-      }
-
-      const duckBallRadius = sphereRadiusAtHeight(duck.position.y + 0.12);
-      if (duckBallRadius > 0) {
-        duckBallImpulse = resolveWaterCollision(
-          duck.position,
-          duckPlanarVelocity,
-          0.5,
-          0.55,
-          sphere.position,
-          sphereVelocity,
-          duckBallRadius,
-          3.2,
-          0.12,
-        );
-      }
-
-      if (duckBallImpulse > collisionImpulse) {
-        collisionImpulse = duckBallImpulse;
-        impactX = (duck.position.x + sphere.position.x) * 0.5;
-        impactZ = (duck.position.z + sphere.position.z) * 0.5;
-      }
-
-      sphere.position.x = clamp(sphere.position.x, -poolWidth / 2 + sphereRadius, poolWidth / 2 - sphereRadius);
-      sphere.position.z = clamp(sphere.position.z, poolBack + sphereRadius, poolFront - sphereRadius);
-    }
-
+    if (!hasBoat) return;
     sailboat.position.x = clamp(sailboat.position.x, -poolWidth / 2 + 1.1, poolWidth / 2 - 1.1);
     sailboat.position.z = clamp(sailboat.position.z, poolBack + 1.1, poolFront - 1.1);
-    duck.position.x = clamp(duck.position.x, -poolWidth * 0.36, poolWidth * 0.36);
-    duck.position.z = clamp(duck.position.z, poolBack + 1.5, poolFront - 1.5);
     keepInsidePool(sailboat.position, 0.8);
-    keepInsidePool(duck.position, 0.7);
-    if (sphereEnabled) keepInsidePool(sphere.position, sphereRadius * 0.6);
-    duckVelocityX = duckPlanarVelocity.x;
-    duckVelocityZ = duckPlanarVelocity.z;
-
-    if (collisionImpulse > 0.18) {
-      disturbWaterAt(impactX, impactZ, clamp(collisionImpulse * 0.12, 0.08, 0.48));
-    }
   }
 
   const fishDesired = new THREE.Vector3();
@@ -2201,7 +2059,7 @@ export function createWaterWorld(options: WaterWorldOptions): WaterWorld | null 
       }
       fishDesired.addScaledVector(fishSeparation, 1.2);
 
-      for (const obstacle of sphereEnabled ? [sphere.position, duck.position] : [duck.position]) {
+      for (const obstacle of sphereEnabled ? [sphere.position, ...wildlife.obstacles()] : wildlife.obstacles()) {
         fishAvoidance.subVectors(position, obstacle);
         const distance = fishAvoidance.length();
         const safeDistance = obstacle === sphere.position ? sphereRadius + 0.9 : 1.25;
@@ -2212,7 +2070,7 @@ export function createWaterWorld(options: WaterWorldOptions): WaterWorld | null 
 
       const minX = -poolWidth / 2 + 0.85;
       const maxX = poolWidth / 2 - 0.85;
-      const minY = -2.55;
+      const minY = Math.max(-2.55, poolFloor + 0.45);
       const maxY = -1.05;
       const minZ = poolBack + 0.85;
       const maxZ = poolFront - 0.85;
@@ -2316,9 +2174,9 @@ export function createWaterWorld(options: WaterWorldOptions): WaterWorld | null 
     makeAmbientRipples(delta);
     updateShoreline(delta);
     meadow.update(elapsed, wind);
-    updateSailboat(delta);
+    if (hasBoat) updateSailboat(delta);
     if (sphereEnabled) updateFloatingSphere(delta);
-    updateDuck(delta);
+    wildlife.update(elapsed, delta);
     updateWaterCollisions();
     updateFish(delta);
     splash.update(delta);
@@ -2329,6 +2187,14 @@ export function createWaterWorld(options: WaterWorldOptions): WaterWorld | null 
     }
     surface.render();
     if (running) animationFrame = window.requestAnimationFrame(animate);
+  }
+
+  function describeWorld() {
+    const life = [...wildlife.inhabitants];
+    if (hasBoat) life.push("a pond yacht");
+    const article = /^[aeiou]/.test(recipe.pond.kind) ? "An" : "A";
+    const lead = `${recipe.season[0].toUpperCase()}${recipe.season.slice(1)}, ${recipe.weather}. ${article} ${recipe.pond.kind} pond of ${recipe.water.name} water`;
+    return life.length > 0 ? `${lead}, with ${life.join(", ")}.` : `${lead}.`;
   }
 
   let pebbleCount = 0;
@@ -2490,6 +2356,10 @@ export function createWaterWorld(options: WaterWorldOptions): WaterWorld | null 
   return {
     dispose,
     dropStone: dropRandomStone,
+    wind,
+    hasBoat,
+    recipe,
+    summary: describeWorld(),
     setWind(value: number) {
       wind = clamp(value, 0, 1);
     },

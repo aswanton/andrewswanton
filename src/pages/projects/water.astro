@@ -23,6 +23,7 @@ const fmt = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "long", d
       </p>
       <h1>{data.title}</h1>
       <p class="summary">{data.summary}</p>
+      <p class="today mono" id="today" aria-live="polite"></p>
     </header>
 
     <section class="experiment" aria-labelledby="sim-title">
@@ -68,13 +69,19 @@ const fmt = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "long", d
     canvas,
     stage,
     hint,
-    wind: Number(windSlider.value) / 100,
     onUnsupported: () => {
       hint.textContent = "This browser couldn't start the 3D scene. Try one with WebGL enabled.";
     },
   });
 
   if (world) {
+    windSlider.value = String(Math.round(world.wind * 100));
+    windOutput.value = `${windSlider.value}%`;
+    hint.textContent = world.hasBoat
+      ? "↑ forward · ↓ reverse · ←/→ steer · drag to look · click to throw a pebble"
+      : "No boat on the water today · drag to look · click to throw a pebble";
+    const today = document.querySelector<HTMLElement>("#today");
+    if (today) today.textContent = `${world.summary} Reload for a different pond.`;
     dropButton.addEventListener("click", () => world.dropStone());
     windSlider.addEventListener("input", () => {
       world.setWind(Number(windSlider.value) / 100);
@@ -100,6 +107,7 @@ const fmt = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "long", d
   .head .mono { margin: 0 0 14px; }
   h1 { font-size: clamp(2.8rem, 8vw, 6.2rem); max-width: 16ch; }
   .summary { max-width: 58ch; margin: 20px 0 0; color: var(--ink-soft); font-size: 1.1rem; }
+  .today { max-width: 70ch; margin: 18px 0 0; color: var(--ink-faint); }
 
   .water-stage {
     position: relative;

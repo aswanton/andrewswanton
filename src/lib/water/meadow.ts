@@ -3,6 +3,7 @@
 // cattails along the waterline, and lily pads. All of it is instanced (a handful of draw
 // calls) and the plants sway with the wind in the vertex shader.
 import * as THREE from "three";
+import type { WorldRecipe } from "./recipe";
 
 export interface MeadowContext {
   scene: THREE.Scene;
@@ -25,6 +26,7 @@ export interface MeadowContext {
   groundMaterial: THREE.Material;
   /** Horizontal distance from the centre that the camera orbits at; kept clear of trees. */
   cameraRadius: number;
+  flora: WorldRecipe["flora"];
 }
 
 export interface Meadow {
@@ -123,7 +125,7 @@ function bladeClumpGeometry(blades: number, radius: number, height: number, lean
  * through a crown volume they give trees a ragged, see-through silhouette instead of the
  * smooth blobs of sphere crowns.
  */
-export function createLeafCards() {
+export function createLeafCards(hue: [number, number] = [78, 108]) {
   const size = 256;
   const canvas = document.createElement("canvas");
   canvas.width = size;
@@ -138,7 +140,7 @@ export function createLeafCards() {
     const len = 9 + Math.random() * 11;
     const depth = 1 - r / (size * 0.42);
     const light = 22 + Math.random() * 22 + (1 - depth) * 10;
-    g.fillStyle = `hsl(${78 + Math.random() * 30}, ${32 + Math.random() * 18}%, ${light}%)`;
+    g.fillStyle = `hsl(${hue[0] + Math.random() * (hue[1] - hue[0])}, ${32 + Math.random() * 18}%, ${light}%)`;
     g.save();
     g.translate(x, y);
     g.rotate(Math.random() * Math.PI * 2);
@@ -262,24 +264,30 @@ export function buildMeadow(ctx: MeadowContext): Meadow {
   resources.push(outerGeometry);
 
   // ---------- Woodland edge ----------
-  const treeCount = lite ? 220 : 340;
+  const { flora } = ctx;
+  const treeCount = Math.round((lite ? 220 : 340) * flora.woodland);
   const trunkGeometry = new THREE.CylinderGeometry(0.12, 0.2, 1, 6);
   trunkGeometry.translate(0, 0.5, 0);
   const broadleafGeometry = new THREE.IcosahedronGeometry(1, 2);
   const coniferGeometry = new THREE.ConeGeometry(1, 1, 14, 4);
-  const leafCards = createLeafCards();
+  const leafCards = createLeafCards(flora.leafHue);
+  // Conifers keep their needles (and their colour) whatever the season.
+  const needleCards = createLeafCards([92, 125]);
   const cardsPerTree = lite ? 20 : 28;
-  const woodCards = new THREE.InstancedMesh(leafCards.geometry, leafCards.material, treeCount * cardsPerTree);
+  const woodCards = new THREE.InstancedMesh(leafCards.geometry, leafCards.material, Math.max(1, treeCount * cardsPerTree));
+  const needleWood = new THREE.InstancedMesh(needleCards.geometry, needleCards.material, Math.max(1, treeCount * cardsPerTree));
   let cardIndex = 0;
+  let needleIndex = 0;
   coniferGeometry.translate(0, 0.5, 0);
   const barkMaterial = new THREE.MeshStandardMaterial({ color: 0x4a3f33, roughness: 1 });
   const crownMaterial = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95 });
-  const trunks = new THREE.InstancedMesh(trunkGeometry, barkMaterial, treeCount);
-  const broadleaves = new THREE.InstancedMesh(broadleafGeometry, crownMaterial, treeCount);
-  const conifers = new THREE.InstancedMesh(coniferGeometry, crownMaterial, treeCount);
+  const trunks = new THREE.InstancedMesh(trunkGeometry, barkMaterial, Math.max(1, treeCount));
+  const broadleaves = new THREE.InstancedMesh(broadleafGeometry, crownMaterial, Math.max(1, treeCount));
+  const conifers = new THREE.InstancedMesh(coniferGeometry, crownMaterial, Math.max(1, treeCount));
   let broadleafIndex = 0;
   let coniferIndex = 0;
-  const crownGreens = [0x3f5a2e, 0x4e6a34, 0x5d7038, 0x354d2c, 0x6b7a3e];
+  const crownGreens = flora.crownGreens;
+  const needleGreens = [0x2f4a2a, 0x3a5230, 0x33472c, 0x405a34];
   const minWoodRadius = Math.max(ctx.cameraRadius * 1.45, worldSpan * 0.5);
   for (let i = 0; i < treeCount; i++) {
     const angle = Math.random() * Math.PI * 2;
@@ -289,14 +297,15 @@ export function buildMeadow(ctx: MeadowContext): Meadow {
     const z = Math.sin(angle) * distance;
     const y = groundHeightAt(x, z) - 0.1;
     const height = THREE.MathUtils.randFloat(5, 11) * (0.8 + distance / (worldSpan * 4));
-    const conifer = Math.random() < 0.35;
+    const conifer = Math.random() < flora.conifers;
     const trunkHeight = height * (conifer ? 0.25 : 0.45);
     transform.position.set(x, y, z);
     transform.rotation.set(0, Math.random() * Math.PI * 2, 0);
     transform.scale.set(height * 0.05, trunkHeight, height * 0.05);
     transform.updateMatrix();
     trunks.setMatrixAt(i, transform.matrix);
-    color.set(crownGreens[Math.floor(Math.random() * crownGreens.length)]).multiplyScalar(THREE.MathUtils.randFloat(0.8, 1.1));
+    const palette = conifer ? needleGreens : crownGreens;
+    color.set(palette[Math.floor(Math.random() * palette.length)]).multiplyScalar(THREE.MathUtils.randFloat(0.8, 1.1));
     if (conifer) {
       // Narrow dark core plus a tall, thin cloud of needle cards.
       transform.position.set(x, y + trunkHeight * 0.6, z);
@@ -305,9 +314,9 @@ export function buildMeadow(ctx: MeadowContext): Meadow {
       conifers.setMatrixAt(coniferIndex, transform.matrix);
       conifers.setColorAt(coniferIndex, color.clone().multiplyScalar(0.4));
       coniferIndex++;
-      leafCards.fill(woodCards, cardIndex, cardsPerTree, x, y + trunkHeight + height * 0.32, z,
+      needleCards.fill(needleWood, needleIndex, cardsPerTree, x, y + trunkHeight + height * 0.32, z,
         height * 0.17, height * 0.8, height * 0.2, color.clone().multiplyScalar(1.2));
-      cardIndex += cardsPerTree;
+      needleIndex += cardsPerTree;
     } else {
       const crownRadius = height * THREE.MathUtils.randFloat(0.28, 0.38);
       const crownHeight = height * THREE.MathUtils.randFloat(0.5, 0.65);
@@ -326,13 +335,14 @@ export function buildMeadow(ctx: MeadowContext): Meadow {
   }
   broadleaves.count = broadleafIndex;
   woodCards.count = cardIndex;
+  needleWood.count = needleIndex;
   conifers.count = coniferIndex;
-  for (const mesh of [trunks, broadleaves, conifers, woodCards]) {
+  for (const mesh of [trunks, broadleaves, conifers, woodCards, needleWood]) {
     mesh.castShadow = !lite;
     mesh.receiveShadow = true;
     scene.add(mesh);
   }
-  resources.push(trunkGeometry, broadleafGeometry, coniferGeometry, barkMaterial, crownMaterial, leafCards.geometry, leafCards.material, leafCards.texture);
+  resources.push(trunkGeometry, broadleafGeometry, coniferGeometry, barkMaterial, crownMaterial, leafCards.geometry, leafCards.material, leafCards.texture, needleCards.geometry, needleCards.material, needleCards.texture);
 
   // ---------- Meadow grass ----------
   const grassGeometry = bladeClumpGeometry(9, 0.2, 0.42, 0.3);
@@ -342,7 +352,7 @@ export function buildMeadow(ctx: MeadowContext): Meadow {
     0.55,
   );
   const grassCount = lite ? 6000 : 10000;
-  const grass = new THREE.InstancedMesh(grassGeometry, grassMaterial, grassCount);
+  const grass = new THREE.InstancedMesh(grassGeometry, grassMaterial, Math.max(1, grassCount));
   const grassReach = Math.max(ctx.cameraRadius * 1.7, worldSpan * 0.55);
   let placed = 0;
   for (let attempt = 0; attempt < grassCount * 4 && placed < grassCount; attempt++) {
@@ -362,7 +372,7 @@ export function buildMeadow(ctx: MeadowContext): Meadow {
     transform.scale.set(s, s * THREE.MathUtils.randFloat(0.8, 1.3), s);
     transform.updateMatrix();
     grass.setMatrixAt(placed, transform.matrix);
-    color.setHSL(THREE.MathUtils.randFloat(0.17, 0.25), THREE.MathUtils.randFloat(0.3, 0.5), THREE.MathUtils.randFloat(0.55, 0.85));
+    color.setHSL(THREE.MathUtils.randFloat(...flora.grassHue), THREE.MathUtils.randFloat(0.3, 0.5), THREE.MathUtils.randFloat(...flora.grassLightness));
     grass.setColorAt(placed, color);
     placed++;
   }
@@ -374,9 +384,9 @@ export function buildMeadow(ctx: MeadowContext): Meadow {
   // ---------- Wildflowers ----------
   const flowerHeadGeometry = new THREE.IcosahedronGeometry(0.03, 0);
   const flowerHeadMaterial = swayMaterial(new THREE.MeshStandardMaterial({ roughness: 0.7 }), uniforms, 0.5);
-  const wildflowerCount = lite ? 350 : 600;
-  const wildflowers = new THREE.InstancedMesh(flowerHeadGeometry, flowerHeadMaterial, wildflowerCount);
-  const petals = [0xf4f1e6, 0xf1d35a, 0xb59ad6, 0xf2f2f2, 0xe6c34a];
+  const wildflowerCount = Math.round((lite ? 350 : 600) * flora.flowers);
+  const wildflowers = new THREE.InstancedMesh(flowerHeadGeometry, flowerHeadMaterial, Math.max(1, wildflowerCount));
+  const petals = flora.petals;
   let wildflowerIndex = 0;
   for (let attempt = 0; attempt < wildflowerCount * 4 && wildflowerIndex < wildflowerCount; attempt++) {
     const angle = Math.random() * Math.PI * 2;
@@ -406,23 +416,24 @@ export function buildMeadow(ctx: MeadowContext): Meadow {
     uniforms,
     0.09,
   );
-  const reedCount = lite ? 120 : 170;
-  const reeds = new THREE.InstancedMesh(reedGeometry, reedMaterial, reedCount);
+  const reedCount = Math.round((lite ? 120 : 170) * flora.reeds);
+  const reeds = new THREE.InstancedMesh(reedGeometry, reedMaterial, Math.max(1, reedCount));
   const stemGeometry = new THREE.CylinderGeometry(0.012, 0.016, 1, 4);
   stemGeometry.translate(0, 0.5, 0);
   const headGeometry = new THREE.CapsuleGeometry(0.05, 0.22, 2, 6);
   const stemMaterial = swayMaterial(new THREE.MeshStandardMaterial({ color: 0x5c6a37, roughness: 0.9 }), uniforms, 0.04);
   const headMaterial = new THREE.MeshStandardMaterial({ color: 0x5a3a22, roughness: 0.95 });
-  const cattailCount = lite ? 50 : 90;
-  const stems = new THREE.InstancedMesh(stemGeometry, stemMaterial, cattailCount);
-  const heads = new THREE.InstancedMesh(headGeometry, headMaterial, cattailCount);
+  const cattailCount = Math.round((lite ? 50 : 90) * flora.reeds);
+  const stems = new THREE.InstancedMesh(stemGeometry, stemMaterial, Math.max(1, cattailCount));
+  const heads = new THREE.InstancedMesh(headGeometry, headMaterial, Math.max(1, cattailCount));
   const reedPhase = Math.random() * Math.PI * 2;
   const reedBanks = (angle: number) => Math.sin(angle * 3 + reedPhase) + Math.sin(angle * 7 - reedPhase) * 0.6;
   let reedIndex = 0;
   let cattailIndex = 0;
   for (let attempt = 0; attempt < reedCount * 10 && reedIndex < reedCount; attempt++) {
     const angle = Math.random() * Math.PI * 2;
-    if (reedBanks(angle) < 0.6) continue;
+    // Sparse reeds cluster in a few beds; lush banks are reedy almost all round.
+    if (reedBanks(angle) < 1.1 - flora.reeds * 0.9) continue;
     const factor = ctx.poolShapeFactor(angle) + THREE.MathUtils.randFloat(-0.045, 0.05);
     const point = ctx.poolPoint(angle, factor);
     const y = Math.max(-0.25, groundHeightAt(point.x, point.z) - 0.05);
@@ -436,7 +447,7 @@ export function buildMeadow(ctx: MeadowContext): Meadow {
     reeds.setColorAt(reedIndex, color);
     reedIndex++;
 
-    if (cattailIndex < cattailCount && Math.random() < 0.45) {
+    if (cattailIndex < cattailCount && Math.random() < flora.cattails) {
       const stemHeight = THREE.MathUtils.randFloat(1.1, 1.6) * s;
       const ox = point.x + THREE.MathUtils.randFloatSpread(0.25);
       const oz = point.z + THREE.MathUtils.randFloatSpread(0.25);
@@ -468,9 +479,9 @@ export function buildMeadow(ctx: MeadowContext): Meadow {
   const padMaterial = new THREE.MeshStandardMaterial({ color: 0x3f5e26, roughness: 0.62, side: THREE.DoubleSide });
   const flowerGeometry = new THREE.ConeGeometry(0.09, 0.1, 7, 1, true);
   const flowerMaterial = new THREE.MeshStandardMaterial({ color: 0xf2e4e8, roughness: 0.6, side: THREE.DoubleSide });
-  const padCount = lite ? 50 : 80;
-  const pads = new THREE.InstancedMesh(padGeometry, padMaterial, padCount);
-  const flowers = new THREE.InstancedMesh(flowerGeometry, flowerMaterial, 12);
+  const padCount = Math.round((lite ? 50 : 80) * flora.lilies);
+  const pads = new THREE.InstancedMesh(padGeometry, padMaterial, Math.max(1, padCount));
+  const flowers = new THREE.InstancedMesh(flowerGeometry, flowerMaterial, Math.max(1, 12));
   const colonies = Array.from({ length: THREE.MathUtils.randInt(2, 4) }, () => ({
     angle: Math.random() * Math.PI * 2,
     factor: THREE.MathUtils.randFloat(0.62, 0.84),
@@ -486,9 +497,9 @@ export function buildMeadow(ctx: MeadowContext): Meadow {
     transform.scale.setScalar(THREE.MathUtils.randFloat(0.6, 1.3));
     transform.updateMatrix();
     pads.setMatrixAt(i, transform.matrix);
-    color.setHSL(THREE.MathUtils.randFloat(0.2, 0.27), 0.4, THREE.MathUtils.randFloat(0.4, 0.62));
+    color.setHSL(THREE.MathUtils.randFloat(...flora.lilyHue), 0.4, THREE.MathUtils.randFloat(0.4, 0.62));
     pads.setColorAt(i, color);
-    if (flowerIndex < 12 && Math.random() < 0.14) {
+    if (flowerIndex < 12 && Math.random() < flora.lilyFlowers) {
       transform.position.y += 0.06;
       transform.rotation.set(Math.PI, 0, 0);
       transform.scale.setScalar(1);
@@ -498,12 +509,13 @@ export function buildMeadow(ctx: MeadowContext): Meadow {
     }
   }
   flowers.count = flowerIndex;
+  pads.count = padCount;
   pads.receiveShadow = true;
   scene.add(pads, flowers);
   resources.push(padGeometry, padMaterial, flowerGeometry, flowerMaterial);
 
   // Keep the instanced meshes from being culled by their (tiny) source geometry bounds.
-  for (const mesh of [trunks, broadleaves, conifers, woodCards, grass, wildflowers, reeds, stems, heads, pads, flowers]) {
+  for (const mesh of [trunks, broadleaves, conifers, woodCards, needleWood, grass, wildflowers, reeds, stems, heads, pads, flowers]) {
     mesh.frustumCulled = false;
   }
 
