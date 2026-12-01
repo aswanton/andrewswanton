@@ -1,43 +1,40 @@
-# Astro Starter Kit: Minimal
+# andrewswanton.com
+
+Personal notebook site. Astro, fully static, hosted on Cloudflare Pages (free tier).
+
+## Run it
 
 ```sh
-npm create astro@latest -- --template minimal
+npm install
+npx astro dev --background   # http://localhost:4321
+npm run build                # outputs ./dist
 ```
 
-> 🧑‍🚀 **Seasoned astronaut?** Delete this file. Have fun!
+## Adding an experiment
 
-## 🚀 Project Structure
+1. Add `src/content/experiments/<slug>.md` with the frontmatter defined in
+   `src/content.config.ts` (`number`, `title`, `date`, `summary`, `status`, `tags`,
+   optional `href`, `cover`, `snag`). The markdown body is the write-up.
+2. It appears in the homepage log automatically, newest first.
+3. If it has an interactive page, create `src/pages/projects/<slug>.astro`. Use
+   `src/pages/projects/water.astro` as the template: it renders the write-up with
+   `getEntry` + `render`.
+4. Put a 16:10 cover image in `public/images/` (about 640px wide, JPEG).
 
-Inside of your Astro project, you'll see the following folders and files:
+## Layout
 
-```text
-/
-├── public/
-├── src/
-│   └── pages/
-│       └── index.astro
-└── package.json
+| Path | What |
+| --- | --- |
+| `src/layouts/Base.astro` | `<head>`, fonts, Open Graph tags |
+| `src/styles/global.css` | Colour tokens (light and dark), type, prose |
+| `src/lib/water/world.ts` | The pond simulation. `lite: true` skips the large assets (homepage hero) |
+| `public/assets/polyhaven/` | CC0 models (meshopt + WebP compressed `.glb`) and HDR sky |
+
+## Cloudflare Pages limits
+
+Keep it static: no SSR adapter, no Pages Functions. The free tier allows 500 builds a
+month, 20,000 files and 25 MiB per file. To shrink a new model:
+
+```sh
+npx @gltf-transform/cli optimize in.gltf out.glb --compress meshopt --texture-compress webp --texture-size 1024 --simplify false
 ```
-
-Astro looks for `.astro` or `.md` files in the `src/pages/` directory. Each page is exposed as a route based on its file name.
-
-There's nothing special about `src/components/`, but that's where we like to put any Astro/React/Vue/Svelte/Preact components.
-
-Any static assets, like images, can be placed in the `public/` directory.
-
-## 🧞 Commands
-
-All commands are run from the root of the project, from a terminal:
-
-| Command                   | Action                                           |
-| :------------------------ | :----------------------------------------------- |
-| `npm install`             | Installs dependencies                            |
-| `npm run dev`             | Starts local dev server at `localhost:4321`      |
-| `npm run build`           | Build your production site to `./dist/`          |
-| `npm run preview`         | Preview your build locally, before deploying     |
-| `npm run astro ...`       | Run CLI commands like `astro add`, `astro check` |
-| `npm run astro -- --help` | Get help using the Astro CLI                     |
-
-## 👀 Want to learn more?
-
-Feel free to check [our documentation](https://docs.astro.build) or jump into our [Discord server](https://astro.build/chat).
