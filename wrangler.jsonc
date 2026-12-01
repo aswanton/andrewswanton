@@ -1,0 +1,20 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // Must match the Worker's name in the Cloudflare dashboard.
+  "name": "andrewswanton",
+  "compatibility_date": "2026-11-01",
+  // Static site only: no Worker script, just the Astro build output.
+  "assets": {
+    "directory": "./dist"
+  },
+  // Wrangler runs this before `deploy` and `preview`, so `dist/` is fresh.
+  "build": {
+    "command": "npm run build"
+  },
+  // Keep Workers Logs on (matches the dashboard setting).
+  "observability": {
+    "enabled": true
+  },
+  // Required for `wrangler preview` (non-production branch builds).
+  "previews": {}
+}

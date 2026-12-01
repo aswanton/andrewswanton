@@ -1,5 +1,7 @@
 // @ts-check
 import { defineConfig } from 'astro/config';
 
-// https://astro.build/config
-export default defineConfig({});
+// Fully static output: Cloudflare Pages serves it for free with no Functions involved.
+export default defineConfig({
+  site: 'https://andrewswanton.com',
+});
