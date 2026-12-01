@@ -27,7 +27,11 @@ npm run build                # outputs ./dist
 | --- | --- |
 | `src/layouts/Base.astro` | `<head>`, fonts, Open Graph tags |
 | `src/styles/global.css` | Colour tokens (light and dark), type, prose |
-| `src/lib/water/world.ts` | The pond simulation. `lite: true` skips the large assets (homepage hero) |
+| `src/lib/water/world.ts` | The pond scene. `lite: true` skips the large assets (homepage hero) |
+| `src/lib/water/ripples.ts` | Dispersive ripples (Cauchy–Poisson, capillary-gravity waves) splatted into a height texture |
+| `src/lib/water/surface.ts` | Water shading: Fresnel, planar reflection, depth-based refraction and absorption, sun glints |
+| `src/lib/water/splash.ts` | Thrown pebble: crown, droplets, Worthington jet, sinking stone |
+| `src/lib/water/models.ts` | Lofted pond yacht and mallard |
 | `public/assets/polyhaven/` | CC0 models (meshopt + WebP compressed `.glb`) and HDR sky |
 
 ## Cloudflare Pages limits

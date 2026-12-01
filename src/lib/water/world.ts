@@ -5,7 +5,10 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { HDRLoader } from "three/addons/loaders/HDRLoader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
-import { Water } from "three/addons/objects/Water.js";
+import { createMallard, createPondYacht } from "./models";
+import { createRippleField } from "./ripples";
+import { createSplashSystem } from "./splash";
+import { createPondSurface } from "./surface";
 import { buildMeadow, createLeafCards } from "./meadow";
 
 export interface WaterWorldOptions {
@@ -14,8 +17,6 @@ export interface WaterWorldOptions {
   stage: HTMLElement;
   /** Live-region element for status messages. */
   hint?: HTMLElement;
-  /** Element animated where the user clicks the water. */
-  rippleImpact?: HTMLElement;
   /** Lite mode skips the ~15 MB of HDR/GLTF assets and only listens for keys while the canvas has focus. */
   lite?: boolean;
   /** Slowly orbit the camera when nobody is dragging. Defaults to `lite`. */
@@ -35,7 +36,6 @@ export function createWaterWorld(options: WaterWorldOptions): WaterWorld | null 
 
   const { canvas, stage, lite = false } = options;
   const hint = options.hint ?? document.createElement("p");
-  const rippleImpact = options.rippleImpact ?? document.createElement("span");
   const autoOrbit = options.autoOrbit ?? lite;
   const keyTarget: HTMLElement | Window = lite ? canvas : window;
 
@@ -179,12 +179,6 @@ export function createWaterWorld(options: WaterWorldOptions): WaterWorld | null 
   camera.position.copy(cameraTarget).add(cameraOffset);
   camera.lookAt(cameraTarget);
   const cameraSpherical = new THREE.Spherical().setFromVector3(camera.position.clone().sub(cameraTarget));
-  const waveSize = 128;
-  const waveScale = 5;
-  const repeatDistance = 103 / waveScale;
-  const waveData = new Float32Array(waveSize * waveSize);
-  const previousWaveData = new Float32Array(waveSize * waveSize);
-  const nextWaveData = new Float32Array(waveSize * waveSize);
   const disposableResources: Array<THREE.BufferGeometry | THREE.Material | THREE.Texture> = [];
   const environmentCanvas = document.createElement("canvas");
   environmentCanvas.width = 512;
@@ -212,22 +206,6 @@ export function createWaterWorld(options: WaterWorldOptions): WaterWorld | null 
   scene.environment = environmentTexture;
   scene.environmentIntensity = 0.62;
   scene.background = environmentTexture;
-  const normalPixels = new Uint8Array(waveSize * waveSize * 4);
-  const normalTexture = new THREE.DataTexture(
-    normalPixels,
-    waveSize,
-    waveSize,
-    THREE.RGBAFormat,
-    THREE.UnsignedByteType,
-  );
-  normalTexture.wrapS = THREE.RepeatWrapping;
-  normalTexture.wrapT = THREE.RepeatWrapping;
-  normalTexture.magFilter = THREE.LinearFilter;
-  normalTexture.minFilter = THREE.LinearMipmapLinearFilter;
-  normalTexture.generateMipmaps = true;
-  normalTexture.colorSpace = THREE.NoColorSpace;
-  normalTexture.needsUpdate = true;
-
   const tileCanvas = document.createElement("canvas");
   tileCanvas.width = 512;
   tileCanvas.height = 512;
@@ -471,6 +449,16 @@ export function createWaterWorld(options: WaterWorldOptions): WaterWorld | null 
     roughness: 0.72,
     side: THREE.DoubleSide,
   });
+  // Mud at and just above the waterline is soaked: darker and glossier.
+  shoreMaterial.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying float vShoreY;")
+      .replace("#include <worldpos_vertex>", "#include <worldpos_vertex>\nvShoreY = (modelMatrix * vec4(transformed, 1.0)).y;");
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", "#include <common>\nvarying float vShoreY;")
+      .replace("#include <map_fragment>", "#include <map_fragment>\nfloat soaked = 1.0 - smoothstep(0.02, 0.22, vShoreY);\ndiffuseColor.rgb *= mix(1.0, 0.32, soaked);")
+      .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.55, soaked);");
+  };
   const mudWidth = (angle: number) =>
     0.025 + 0.035 * (0.5 + 0.5 * Math.sin(angle * 5 + shorelinePhase)) * (0.5 + 0.5 * Math.sin(angle * 2 - shorelineSecondPhase));
   const beachGeometry = makeRadialGeometry(
@@ -1099,97 +1087,15 @@ export function createWaterWorld(options: WaterWorldOptions): WaterWorld | null 
   disposableResources.push(sphereGeometry, sphereMaterial);
   const sphereRadius = 1.3;
 
-  const duck = new THREE.Group();
-  const duckBodyMaterial = new THREE.MeshStandardMaterial({ color: 0x89877b, roughness: 0.82 });
-  const duckBreastMaterial = new THREE.MeshStandardMaterial({ color: 0x75402d, roughness: 0.78 });
-  const duckWingMaterial = new THREE.MeshStandardMaterial({ color: 0x5d625f, roughness: 0.84 });
-  const duckSpeculumMaterial = new THREE.MeshStandardMaterial({ color: 0x174c64, roughness: 0.52, metalness: 0.12 });
-  const duckGreenMaterial = new THREE.MeshPhysicalMaterial({
-    color: 0x08734e,
-    roughness: 0.28,
-    metalness: 0.08,
-    iridescence: 0.42,
-    iridescenceIOR: 1.3,
-    iridescenceThicknessRange: [110, 380],
-  });
-  const duckCollarMaterial = new THREE.MeshStandardMaterial({ color: 0xe7e2ce, roughness: 0.62 });
-  const duckBillMaterial = new THREE.MeshStandardMaterial({ color: 0xe29a31, roughness: 0.48 });
-  const duckFeetMaterial = new THREE.MeshStandardMaterial({ color: 0xc7682d, roughness: 0.58 });
-  const duckEyeMaterial = new THREE.MeshStandardMaterial({ color: 0x101514, roughness: 0.24 });
-  const duckGeometries: THREE.BufferGeometry[] = [];
-  const duckHead = new THREE.Group();
-  const duckWings: THREE.Mesh[] = [];
-  const duckFeet: THREE.Mesh[] = [];
-  duck.add(duckHead);
-
-  function addDuckPart(
-    geometry: THREE.BufferGeometry,
-    material: THREE.Material,
-    position: [number, number, number],
-    scale: [number, number, number],
-    parent: THREE.Group = duck,
-  ) {
-    const part = new THREE.Mesh(geometry, material);
-    part.position.set(...position);
-    part.scale.set(...scale);
-    parent.add(part);
-    duckGeometries.push(geometry);
-  }
-
-  addDuckPart(new THREE.SphereGeometry(0.5, 40, 28), duckBodyMaterial, [0, 0, 0.12], [0.68, 0.57, 1.12]);
-  addDuckPart(new THREE.SphereGeometry(0.43, 32, 24), duckBreastMaterial, [0, -0.015, -0.5], [0.64, 0.53, 0.59]);
-  duckHead.position.set(0, 0.39, -0.57);
-  addDuckPart(new THREE.SphereGeometry(0.28, 28, 18), duckGreenMaterial, [0, 0, 0], [0.43, 0.74, 0.43], duckHead);
-
-  const collarGeometry = new THREE.TorusGeometry(0.285, 0.043, 10, 36);
-  collarGeometry.rotateX(Math.PI / 2);
-  addDuckPart(collarGeometry, duckCollarMaterial, [0, 0.31, -0.57], [1, 1, 1]);
-
-  addDuckPart(new THREE.SphereGeometry(0.3, 36, 24), duckGreenMaterial, [0, 0.39, -0.16], [0.43, 0.43, 0.45], duckHead);
-  addDuckPart(new THREE.SphereGeometry(0.18, 24, 16), duckBillMaterial, [0, 0.29, -0.47], [0.78, 0.27, 1.12], duckHead);
-  addDuckPart(new THREE.SphereGeometry(0.32, 20, 14), duckWingMaterial, [-0.43, 0.13, 0.19], [0.32, 0.43, 0.77]);
-  addDuckPart(new THREE.SphereGeometry(0.32, 20, 14), duckWingMaterial, [0.43, 0.13, 0.19], [0.32, 0.43, 0.77]);
-  const leftWing = duck.children[duck.children.length - 2] as THREE.Mesh;
-  const rightWing = duck.children[duck.children.length - 1] as THREE.Mesh;
-  duckWings.push(leftWing, rightWing);
-  addDuckPart(new THREE.SphereGeometry(0.18, 20, 14), duckSpeculumMaterial, [-0.57, 0.17, 0.2], [0.11, 0.23, 0.4]);
-  addDuckPart(new THREE.SphereGeometry(0.18, 20, 14), duckSpeculumMaterial, [0.57, 0.17, 0.2], [0.11, 0.23, 0.4]);
-  addDuckPart(new THREE.SphereGeometry(0.18, 20, 14), duckCollarMaterial, [-0.59, 0.17, -0.07], [0.075, 0.24, 0.045]);
-  addDuckPart(new THREE.SphereGeometry(0.18, 20, 14), duckCollarMaterial, [0.59, 0.17, -0.07], [0.075, 0.24, 0.045]);
-  addDuckPart(new THREE.SphereGeometry(0.15, 20, 14), duckBodyMaterial, [0, 0.24, 1.05], [0.3, 0.33, 0.48]);
-
-  addDuckPart(new THREE.SphereGeometry(0.035, 14, 10), duckEyeMaterial, [-0.285, 0.47, -0.31], [1, 1, 0.8], duckHead);
-  addDuckPart(new THREE.SphereGeometry(0.035, 14, 10), duckEyeMaterial, [0.285, 0.47, -0.31], [1, 1, 0.8], duckHead);
-
-  const footGeometry = new THREE.SphereGeometry(0.22, 18, 12);
-  const leftFoot = new THREE.Mesh(footGeometry, duckFeetMaterial);
-  leftFoot.position.set(-0.25, -0.34, 0.35);
-  leftFoot.scale.set(0.55, 0.12, 1.1);
-  duck.add(leftFoot);
-  duckFeet.push(leftFoot);
-  const rightFoot = new THREE.Mesh(footGeometry, duckFeetMaterial);
-  rightFoot.position.set(0.25, -0.34, 0.35);
-  rightFoot.scale.set(0.55, 0.12, 1.1);
-  duck.add(rightFoot);
-  duckFeet.push(rightFoot);
-  duckGeometries.push(footGeometry);
+  const mallard = createMallard();
+  const duck = mallard.group;
+  const duckBody = mallard.body;
+  const duckHead = mallard.head;
+  const duckWings = mallard.wings;
+  const duckFeet = mallard.feet;
   duck.position.set(3.1, 0, -4.4);
-  duck.traverse((part) => {
-    if (part instanceof THREE.Mesh) part.castShadow = true;
-  });
   scene.add(duck);
-  disposableResources.push(
-    ...duckGeometries,
-    duckBodyMaterial,
-    duckBreastMaterial,
-    duckWingMaterial,
-    duckSpeculumMaterial,
-    duckGreenMaterial,
-    duckCollarMaterial,
-    duckBillMaterial,
-    duckFeetMaterial,
-    duckEyeMaterial,
-  );
+  disposableResources.push(...mallard.resources);
   let duckWakeTimer = 0;
   let duckVelocityX = 0;
   let duckVelocityZ = 0;
@@ -1200,217 +1106,14 @@ export function createWaterWorld(options: WaterWorldOptions): WaterWorld | null 
   let duckTargetZ = -2.6;
   let duckHeadDip = 0;
 
-  const sailboat = new THREE.Group();
-  const hullShape = new THREE.Shape();
-  hullShape.moveTo(0, -0.94);
-  hullShape.lineTo(0.3, -0.58);
-  hullShape.lineTo(0.4, 0.44);
-  hullShape.lineTo(0.23, 0.82);
-  hullShape.lineTo(0, 0.91);
-  hullShape.lineTo(-0.23, 0.82);
-  hullShape.lineTo(-0.4, 0.44);
-  hullShape.lineTo(-0.3, -0.58);
-  hullShape.closePath();
-  const hullGeometry = new THREE.ExtrudeGeometry(hullShape, {
-    depth: 0.12,
-    bevelEnabled: true,
-    bevelSegments: 2,
-    steps: 1,
-    bevelSize: 0.035,
-    bevelThickness: 0.035,
-  });
-  hullGeometry.rotateX(Math.PI / 2);
-  const hullMaterial = new THREE.MeshStandardMaterial({
-    color: 0x8b432c,
-    roughness: 0.54,
-    metalness: 0.04,
-  });
-  const deckMaterial = new THREE.MeshStandardMaterial({
-    color: 0xd8c6a1,
-    roughness: 0.84,
-  });
-  const hull = new THREE.Mesh(hullGeometry, hullMaterial);
-  hull.position.y = 0.16;
-  sailboat.add(hull);
-
-  const deckGeometry = new THREE.ExtrudeGeometry(hullShape, {
-    depth: 0.025,
-    bevelEnabled: true,
-    bevelSegments: 1,
-    steps: 1,
-    bevelSize: 0.018,
-    bevelThickness: 0.018,
-  });
-  deckGeometry.rotateX(Math.PI / 2);
-  const deck = new THREE.Mesh(deckGeometry, deckMaterial);
-  deck.position.y = 0.24;
-  sailboat.add(deck);
-
-  const trimGeometry = new THREE.BoxGeometry(0.035, 0.025, 1.5);
-  const trimMaterial = new THREE.MeshStandardMaterial({ color: 0xe6c487, roughness: 0.58 });
-  const hullTrim = new THREE.Mesh(trimGeometry, trimMaterial);
-  hullTrim.position.set(0, 0.17, 0.02);
-  sailboat.add(hullTrim);
-
-  const cockpitMaterial = new THREE.MeshStandardMaterial({
-    color: 0x382e28,
-    roughness: 0.9,
-  });
-  const cockpitGeometry = new THREE.CylinderGeometry(0.19, 0.16, 0.035, 20);
-  const cockpit = new THREE.Mesh(cockpitGeometry, cockpitMaterial);
-  cockpit.scale.z = 1.5;
-  cockpit.position.set(0, 0.265, 0.38);
-  sailboat.add(cockpit);
-
-  const cabinMaterial = new THREE.MeshStandardMaterial({
-    color: 0xe2d9c2,
-    roughness: 0.75,
-  });
-  const cabinGeometry = new THREE.BoxGeometry(0.38, 0.22, 0.42);
-  const cabin = new THREE.Mesh(cabinGeometry, cabinMaterial);
-  cabin.position.set(0, 0.34, 0.06);
-  sailboat.add(cabin);
-  const windowMaterial = new THREE.MeshStandardMaterial({
-    color: 0x557c83,
-    roughness: 0.32,
-    metalness: 0.08,
-  });
-  const cabinWindowGeometry = new THREE.BoxGeometry(0.018, 0.095, 0.22);
-  for (const side of [-1, 1]) {
-    const windowMesh = new THREE.Mesh(cabinWindowGeometry, windowMaterial);
-    windowMesh.position.set(side * 0.195, 0.37, 0.06);
-    sailboat.add(windowMesh);
-  }
-
-  const mastGeometry = new THREE.CylinderGeometry(0.022, 0.032, 1.63, 10);
-  const mastMaterial = new THREE.MeshStandardMaterial({ color: 0xd4c09a, roughness: 0.72 });
-  const mast = new THREE.Mesh(mastGeometry, mastMaterial);
-  mast.position.set(0, 0.98, 0.04);
-  sailboat.add(mast);
-
-  const sailGeometry = new THREE.BufferGeometry();
-  const sailPositions: number[] = [];
-  const sailIndices: number[] = [];
-  const sailRows = 10;
-  const sailColumns = 6;
-  for (let row = 0; row <= sailRows; row++) {
-    const heightFraction = row / sailRows;
-    for (let column = 0; column <= sailColumns; column++) {
-      const widthFraction = column / sailColumns;
-      const sailWidth = 0.72 * (1 - heightFraction);
-      sailPositions.push(
-        sailWidth * widthFraction,
-        0.22 + heightFraction * 1.52,
-        0.025 + Math.sin(widthFraction * Math.PI) * 0.12 * (1 - heightFraction * 0.35),
-      );
-    }
-  }
-  for (let row = 0; row < sailRows; row++) {
-    for (let column = 0; column < sailColumns; column++) {
-      const a = row * (sailColumns + 1) + column;
-      const b = a + 1;
-      const c = a + sailColumns + 1;
-      const d = c + 1;
-      sailIndices.push(a, c, b, b, c, d);
-    }
-  }
-  sailGeometry.setAttribute("position", new THREE.Float32BufferAttribute(sailPositions, 3));
-  sailGeometry.setIndex(sailIndices);
-  sailGeometry.computeVertexNormals();
-  const sailMaterial = new THREE.MeshStandardMaterial({
-    color: 0xf3e7c4,
-    roughness: 0.86,
-    emissive: 0x463d2a,
-    emissiveIntensity: 0.16,
-    side: THREE.DoubleSide,
-  });
-  const sail = new THREE.Mesh(sailGeometry, sailMaterial);
-  sailboat.add(sail);
-
-  const boomGeometry = new THREE.CylinderGeometry(0.018, 0.018, 0.78, 8);
-  boomGeometry.rotateZ(Math.PI / 2);
-  const boom = new THREE.Mesh(boomGeometry, mastMaterial);
-  boom.position.set(0.36, 0.24, 0.06);
-  sailboat.add(boom);
-
-  const jibGeometry = new THREE.BufferGeometry();
-  jibGeometry.setAttribute(
-    "position",
-    new THREE.Float32BufferAttribute([
-      0, 0.23, -0.12,
-      0, 1.7, 0.03,
-      0.035, 0.23, -0.8,
-      0, 0.23, -0.12,
-      0, 1.7, 0.03,
-      -0.035, 0.23, -0.8,
-    ], 3),
-  );
-  jibGeometry.computeVertexNormals();
-  const jibMaterial = new THREE.MeshStandardMaterial({
-    color: 0xd6e0e0,
-    roughness: 0.9,
-    side: THREE.DoubleSide,
-  });
-  const jib = new THREE.Mesh(jibGeometry, jibMaterial);
-  sailboat.add(jib);
-
-  const rudderGroup = new THREE.Group();
-  rudderGroup.position.set(0, 0.13, 0.82);
-  const rudderGeometry = new THREE.BoxGeometry(0.055, 0.34, 0.22);
-  const rudder = new THREE.Mesh(rudderGeometry, hullMaterial);
-  rudder.position.y = -0.13;
-  rudderGroup.add(rudder);
-  const tillerGeometry = new THREE.BoxGeometry(0.035, 0.025, 0.4);
-  const tiller = new THREE.Mesh(tillerGeometry, mastMaterial);
-  tiller.position.set(0, 0.12, 0.15);
-  rudderGroup.add(tiller);
-  sailboat.add(rudderGroup);
-
-  const riggingMaterial = new THREE.MeshStandardMaterial({
-    color: 0x645d50,
-    roughness: 0.8,
-  });
-  const riggingGeometry = new THREE.CylinderGeometry(0.006, 0.006, 1, 6);
-  for (const side of [-1, 1]) {
-    const stay = new THREE.Mesh(riggingGeometry, riggingMaterial);
-    stay.position.set(side * 0.17, 0.97, 0.44);
-    stay.rotation.x = side * 0.43;
-    stay.rotation.z = side * 0.1;
-    stay.scale.y = 1.34;
-    sailboat.add(stay);
-  }
+  // A classic wooden pond yacht, about 1.2 m overall.
+  const yacht = createPondYacht();
+  const sailboat = yacht.group;
   sailboat.position.set(1.8, 0, 2.2);
   sailboat.scale.setScalar(1.3);
   sailboat.rotation.y = -0.35;
-  sailboat.traverse((part) => {
-    if (part instanceof THREE.Mesh) part.castShadow = true;
-  });
   scene.add(sailboat);
-  disposableResources.push(
-    hullGeometry,
-    hullMaterial,
-    deckGeometry,
-    deckMaterial,
-    trimGeometry,
-    trimMaterial,
-    cockpitGeometry,
-    cockpitMaterial,
-    cabinGeometry,
-    cabinMaterial,
-    cabinWindowGeometry,
-    windowMaterial,
-    mastGeometry,
-    mastMaterial,
-    sailGeometry,
-    sailMaterial,
-    boomGeometry,
-    jibGeometry,
-    jibMaterial,
-    rudderGeometry,
-    tillerGeometry,
-    riggingGeometry,
-    riggingMaterial,
-  );
+  disposableResources.push(...yacht.resources);
 
   const sailboatKeys = new Set<string>();
   const sailboatVelocity = new THREE.Vector3();
@@ -1692,7 +1395,7 @@ export function createWaterWorld(options: WaterWorldOptions): WaterWorld | null 
   function updateCanvasDescription() {
     canvas.setAttribute(
       "aria-label",
-      `A pond at eye level, generated for this visit: a ${poolWidth.toFixed(1)} by ${poolDepth.toFixed(1)} unit basin with reeds, lily pads, ${visibleTreeCount} trees and ${visibleBushCount} bushes, a meadow running out to a wooded horizon, a mallard, ${fishCount} fish (${fishTypeSummary}) and a small sailboat. Use the arrow keys to sail, drag to look around, or click the water to make a ripple.`,
+      `A pond at eye level, generated for this visit: a ${poolWidth.toFixed(1)} by ${poolDepth.toFixed(1)} unit basin with reeds, lily pads, ${visibleTreeCount} trees and ${visibleBushCount} bushes, a meadow running out to a wooded horizon, a mallard, ${fishCount} fish (${fishTypeSummary}) and a small sailboat. Use the arrow keys to sail, drag to look around, or click the water to throw a pebble.`,
     );
   }
 
@@ -1823,76 +1526,46 @@ export function createWaterWorld(options: WaterWorldOptions): WaterWorld | null 
     () => 0,
   );
   disposableResources.push(waterGeometry);
-  const baseWaterPositions = new Float32Array(waterGeometry.attributes.position.array);
-  const surfaceHeightSamples = new Float32Array(waterGeometry.attributes.position.count);
-  let waterLevelOffset = 0;
-  const water = new Water(waterGeometry, {
-    textureWidth: 768,
-    textureHeight: 512,
-    waterNormals: normalTexture,
+  const waterEdgeFade = new Float32Array(waterGeometry.attributes.position.count);
+  for (let index = 0; index < waterEdgeFade.length; index++) {
+    waterEdgeFade[index] = poolWaveEdgeFade(
+      waterGeometry.attributes.position.getX(index),
+      waterGeometry.attributes.position.getZ(index),
+    );
+  }
+  const rippleBounds = { minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity };
+  for (let step = 0; step < 360; step++) {
+    const angle = (step / 360) * Math.PI * 2;
+    const point = poolPoint(angle, poolShapeFactor(angle) + 0.03);
+    rippleBounds.minX = Math.min(rippleBounds.minX, point.x);
+    rippleBounds.maxX = Math.max(rippleBounds.maxX, point.x);
+    rippleBounds.minZ = Math.min(rippleBounds.minZ, point.z);
+    rippleBounds.maxZ = Math.max(rippleBounds.maxZ, point.z);
+  }
+  const ripples = createRippleField({ renderer, bounds: rippleBounds, resolution: lite ? 512 : 1024 });
+  const surface = createPondSurface({
+    renderer,
+    scene,
+    camera,
+    geometry: waterGeometry,
+    edgeFade: waterEdgeFade,
+    ripples,
     sunDirection,
-    sunColor: 0xffe2b4,
-    waterColor: 0x14302b,
-    distortionScale: 2.2,
-    size: waveScale,
-    clipBias: 0.002,
-    alpha: 0.9,
+    sunColor: new THREE.Color(0xffe0b5).multiplyScalar(3.1),
+    lite,
   });
-  water.material.transparent = true;
-  water.material.depthWrite = false;
-  water.material.uniforms.size.value = waveScale;
-  const scrollingNoise = /vec4 getNoise\( vec2 uv \) \{[\s\S]*?\n\t\t\t\t\}/;
-  if (!scrollingNoise.test(water.material.fragmentShader)) {
-  throw new Error("The water reflection shader no longer matches the ripple texture mapping.");
-  }
-  water.material.fragmentShader = water.material.fragmentShader.replace(
-  scrollingNoise,
-  `vec4 getNoise( vec2 uv ) {
-      vec2 surfaceUv = fract( uv / 103.0 );
-      return texture2D( normalSampler, surfaceUv ) * 2.0;
-    }`,
-  );
-  const waterColorUniform = "uniform vec3 waterColor;";
-  const waterOutput = "gl_FragColor = vec4( outgoingLight, alpha );";
-  if (!water.material.fragmentShader.includes(waterColorUniform) ||
-      !water.material.fragmentShader.includes(waterOutput)) {
-    throw new Error("The water shader no longer matches the shoreline fade mapping.");
-  }
-  water.material.fragmentShader = water.material.fragmentShader
-    .replace(waterColorUniform, `${waterColorUniform}
-      uniform vec2 poolHalfSize;
-      uniform float poolShapePhase;
-      uniform float poolShapeStrength;`)
-    .replace(waterOutput, `float basinAngle = atan(worldPosition.z / poolHalfSize.y, worldPosition.x / poolHalfSize.x);
-      float basinRadius = length(worldPosition.xz / poolHalfSize);
-      float basinEdge = 1.0 +
-        sin(basinAngle * 2.0 + poolShapePhase) * poolShapeStrength +
-        sin(basinAngle * 3.0 - poolShapePhase * 0.7) * poolShapeStrength * 0.32;
-      float shorelineFade = 1.0 - smoothstep(basinEdge - 0.015, basinEdge + 0.015, basinRadius);
-      gl_FragColor = vec4( outgoingLight, alpha * shorelineFade );`);
-  water.material.uniforms.poolHalfSize = {
-    value: new THREE.Vector2(poolWidth * 0.5, poolDepth * 0.5),
-  };
-  water.material.uniforms.poolShapePhase = { value: poolShapePhase };
-  water.material.uniforms.poolShapeStrength = { value: poolShapeStrength };
-  water.position.set(0, 0, 0);
-  scene.add(water);
+  const splash = createSplashSystem({
+    scene,
+    heightAt: (x, z) => surface.heightAt(x, z),
+    floorAt: poolFloorHeight,
+    addRipple: (x, z, kind, strength) => ripples.add(x, z, kind, strength),
+  });
 
   let frame = 0;
   let wind = options.wind ?? 0.38;
   let elapsed = 0;
   let previousFrameTime = 0;
   let animationFrame = 0;
-  let rippleCount = 0;
-  let rippleImpactTimeout = 0;
-  const visualRipples: Array<{
-    geometry: THREE.BufferGeometry;
-    material: THREE.MeshBasicMaterial;
-    mesh: THREE.Mesh;
-    x: number;
-    z: number;
-    startedAt: number;
-  }> = [];
   const raycaster = new THREE.Raycaster();
   const pointer = new THREE.Vector2();
   const dragPlane = new THREE.Plane();
@@ -1919,53 +1592,8 @@ export function createWaterWorld(options: WaterWorldOptions): WaterWorld | null 
     const difference = Math.atan2(Math.sin(target - current), Math.cos(target - current));
     return current + clamp(difference, -maxStep, maxStep);
   }
-  const rippleRadius = 4;
-  const rippleKernel: Array<{ column: number; row: number; positive: number; balancing: number }> = [];
-  let positiveRippleWeight = 0;
-  let balancingRippleWeight = 0;
-
-  for (let row = -rippleRadius * 3; row <= rippleRadius * 3; row++) {
-    for (let column = -rippleRadius * 3; column <= rippleRadius * 3; column++) {
-      const distanceSquared = column * column + row * row;
-      if (distanceSquared > rippleRadius * rippleRadius * 9) continue;
-
-      const positive = Math.exp(-distanceSquared / (rippleRadius * rippleRadius));
-      const balancing = Math.exp(-distanceSquared / (rippleRadius * rippleRadius * 9));
-      rippleKernel.push({ column, row, positive, balancing });
-      positiveRippleWeight += positive;
-      balancingRippleWeight += balancing;
-    }
-  }
-  const rippleBalance = positiveRippleWeight / balancingRippleWeight;
-
   function sampleWaveHeight(worldX: number, worldZ: number) {
-    const textureX = wrapUnit(worldX / repeatDistance) * waveSize;
-    const textureY = wrapUnit(worldZ / repeatDistance) * waveSize;
-    const x0 = Math.floor(textureX) % waveSize;
-    const y0 = Math.floor(textureY) % waveSize;
-    const x1 = (x0 + 1) % waveSize;
-    const y1 = (y0 + 1) % waveSize;
-    const amountX = textureX - Math.floor(textureX);
-    const amountY = textureY - Math.floor(textureY);
-    const top = THREE.MathUtils.lerp(
-      waveData[y0 * waveSize + x0],
-      waveData[y0 * waveSize + x1],
-      amountX,
-    );
-    const bottom = THREE.MathUtils.lerp(
-      waveData[y1 * waveSize + x0],
-      waveData[y1 * waveSize + x1],
-      amountX,
-    );
-    const simulationHeight = THREE.MathUtils.lerp(top, bottom, amountY);
-    const phase = elapsed * (0.3 + wind * 0.8);
-    const u = textureX / waveSize;
-    const v = textureY / waveSize;
-    const windSwell =
-      Math.sin((u * 3 + v * 2) * Math.PI * 2 + phase) * 0.12 +
-      Math.sin((u * 5 - v * 3) * Math.PI * 2 - phase * 0.7) * 0.065;
-
-    return (simulationHeight * 0.42 + windSwell - waterLevelOffset) * poolWaveEdgeFade(worldX, worldZ);
+    return surface.heightAt(worldX, worldZ);
   }
 
   function setPointerFromClient(clientX: number, clientY: number) {
@@ -1990,12 +1618,11 @@ export function createWaterWorld(options: WaterWorldOptions): WaterWorld | null 
   }
 
   function disturbWaterAt(worldX: number, worldZ: number, strength: number) {
-    addRipple(
-      wrapUnit(worldX / repeatDistance) * waveSize,
-      wrapUnit(worldZ / repeatDistance) * waveSize,
-      strength,
-      false,
-    );
+    ripples.add(worldX, worldZ, "wake", strength);
+  }
+
+  function rippleAtWorld(x: number, z: number, strength: number, _announce = false) {
+    splash.splash(x, z, clamp(strength * 1.6, 0.4, 1.3));
   }
 
   function moveSphereWithPointer(event: PointerEvent) {
@@ -2193,29 +1820,39 @@ export function createWaterWorld(options: WaterWorldOptions): WaterWorld | null 
       duckBehaviorTimer = 0;
     }
     duckHeadDip = THREE.MathUtils.damp(duckHeadDip, duckBehavior === "dabble" ? 1 : 0, 1.7, delta);
-    duck.position.y = sampleWaveHeight(duck.position.x, duck.position.z) + 0.035 +
-      Math.sin(elapsed * 1.7 + duck.position.x) * 0.022 +
-      Math.sin(elapsed * 3.8 + duck.position.z) * 0.008;
-    duck.rotation.x = Math.sin(elapsed * 1.5 + duck.position.z) * 0.016;
+    duck.position.y = sampleWaveHeight(duck.position.x, duck.position.z) +
+      Math.sin(elapsed * 1.7 + duck.position.x) * 0.004;
+    duck.rotation.x = Math.sin(elapsed * 1.5 + duck.position.z) * 0.01;
+    // Dabbling ducks upend: head under, tail straight up.
+    duckBody.rotation.x = -duckHeadDip * 1.25;
     duck.rotation.z = THREE.MathUtils.clamp(-duckVelocityX * 0.055, -0.035, 0.035) +
       Math.sin(elapsed * 1.1 + duck.position.x) * 0.012;
-    duckHead.position.y = 0.39 - duckHeadDip * 0.32;
-    duckHead.rotation.x = -duckHeadDip * 0.85 + Math.sin(elapsed * 1.2) * 0.025;
+    duckHead.rotation.x = -duckHeadDip * 0.5 + Math.sin(elapsed * 1.2) * 0.04;
     duckHead.rotation.z = Math.sin(elapsed * 0.65 + duck.position.x) * 0.028;
-    duckWings[0].rotation.z = Math.sin(elapsed * 1.7) * 0.012;
-    duckWings[1].rotation.z = -Math.sin(elapsed * 1.7) * 0.012;
+    duckWings[0].rotation.z = -0.55 + Math.sin(elapsed * 1.7) * 0.01;
+    duckWings[1].rotation.z = 0.55 - Math.sin(elapsed * 1.7) * 0.01;
     const paddle = Math.sin(elapsed * (duckBehavior === "cruise" ? 5.4 : 2.7)) *
       Math.min(velocity / 0.28, duckBehavior === "dabble" ? 0.45 : 1);
-    duckFeet[0].rotation.y = paddle * 0.48;
-    duckFeet[1].rotation.y = -paddle * 0.48;
+    duckFeet[0].rotation.x = paddle * 0.7;
+    duckFeet[1].rotation.x = -paddle * 0.7;
 
     const distance = Math.hypot(duck.position.x - previousX, duck.position.z - previousZ);
     duckWakeTimer += delta;
-    if (duckWakeTimer >= 0.7 && distance > 0.001) {
-      const wakeX = duck.position.x + Math.sin(duck.rotation.y) * 0.72;
-      const wakeZ = duck.position.z + Math.cos(duck.rotation.y) * 0.72;
-      disturbWaterAt(wakeX, wakeZ, clamp(distance * 0.18, 0.035, 0.08));
+    // A moving breast pushes out a little bow wave; a train of these forms the V wake.
+    const duckSpeed = distance / Math.max(delta, 1e-3);
+    if (duckWakeTimer >= 0.16 && duckSpeed > 0.04) {
+      const wakeX = duck.position.x + Math.sin(duck.rotation.y) * 0.26;
+      const wakeZ = duck.position.z - Math.cos(duck.rotation.y) * 0.26;
+      disturbWaterAt(wakeX, wakeZ, clamp(duckSpeed * 0.12, 0.01, 0.07));
       duckWakeTimer = 0;
+    }
+    if (duckBehavior === "dabble" && duckHeadDip > 0.6 && Math.random() < delta * 1.5) {
+      ripples.add(
+        duck.position.x + Math.sin(duck.rotation.y) * 0.3,
+        duck.position.z - Math.cos(duck.rotation.y) * 0.3,
+        "droplet",
+        0.15,
+      );
     }
   }
 
@@ -2229,7 +1866,7 @@ export function createWaterWorld(options: WaterWorldOptions): WaterWorld | null 
     const targetTurnRate = steering * steeringAuthority * Math.sign(forwardSpeed || 1);
     sailboatTurnRate = THREE.MathUtils.damp(sailboatTurnRate, targetTurnRate, 4.5, delta);
     sailboat.rotation.y += sailboatTurnRate * delta;
-    rudderGroup.rotation.y = -steering * 0.42;
+    yacht.rudder.rotation.y = -steering * 0.42;
 
     sailboatForward.set(Math.sin(sailboat.rotation.y), 0, -Math.cos(sailboat.rotation.y));
     sailboatVelocity.addScaledVector(sailboatForward, throttle * 2.2 * windPower * delta);
@@ -2265,17 +1902,23 @@ export function createWaterWorld(options: WaterWorldOptions): WaterWorld | null 
     }
 
     sailboat.position.y = sampleWaveHeight(sailboat.position.x, sailboat.position.z) +
-      Math.sin(elapsed * 1.9 + sailboat.position.z) * 0.024;
-    sailboat.rotation.x = Math.sin(elapsed * 1.3 + sailboat.position.x) * 0.012;
-    sailboat.rotation.z = -sailboatTurnRate * Math.min(Math.abs(forwardSpeed), 1.5) * 0.025 +
-      Math.sin(elapsed * 1.1 + sailboat.position.z) * 0.012;
+      Math.sin(elapsed * 1.9 + sailboat.position.z) * 0.004;
+    sailboat.rotation.x = Math.sin(elapsed * 1.3 + sailboat.position.x) * 0.006;
+    // Heel to leeward with the breeze, plus a little into turns.
+    const heel = 0.04 + wind * 0.16 + Math.sin(elapsed * 0.7) * 0.012 * (0.4 + wind);
+    sailboat.rotation.z = -heel - sailboatTurnRate * Math.min(Math.abs(forwardSpeed), 1.5) * 0.025;
+    yacht.update(elapsed, wind, heel);
 
     sailboatWakeTimer += delta;
     const speed = sailboatVelocity.length();
-    if (sailboatWakeTimer >= 0.38 && speed > 0.16) {
-      const wakeX = sailboat.position.x - sailboatVelocity.x / speed * 0.82;
-      const wakeZ = sailboat.position.z - sailboatVelocity.z / speed * 0.82;
-      disturbWaterAt(wakeX, wakeZ, clamp(speed * 0.09, 0.04, 0.19));
+    if (sailboatWakeTimer >= 0.09 && speed > 0.05) {
+      // Bow and quarter waves; overlapping rings from a moving source make a Kelvin wake.
+      const bowX = sailboat.position.x + sailboatVelocity.x / speed * 1.0;
+      const bowZ = sailboat.position.z + sailboatVelocity.z / speed * 1.0;
+      disturbWaterAt(bowX, bowZ, clamp(speed * 0.09, 0.01, 0.12));
+      const wakeX = sailboat.position.x - sailboatVelocity.x / speed * 1.05;
+      const wakeZ = sailboat.position.z - sailboatVelocity.z / speed * 1.05;
+      disturbWaterAt(wakeX, wakeZ, clamp(speed * 0.06, 0.01, 0.08));
       sailboatWakeTimer = 0;
     }
   }
@@ -2497,6 +2140,7 @@ export function createWaterWorld(options: WaterWorldOptions): WaterWorld | null 
         fish.position.y = Math.min(fish.position.y, waterHeight - 0.08);
         fish.velocity.y = Math.sqrt(2 * 9.8 * (waterHeight + THREE.MathUtils.randFloat(0.4, 0.8) - fish.position.y));
         fish.jumping = true;
+        rippleAtWorld(fish.position.x, fish.position.z, 0.3);
         fishJumpTimer = THREE.MathUtils.randFloat(24, 48);
       } else {
         fishJumpTimer = 5;
@@ -2569,7 +2213,7 @@ export function createWaterWorld(options: WaterWorldOptions): WaterWorld | null 
       const minX = -poolWidth / 2 + 0.85;
       const maxX = poolWidth / 2 - 0.85;
       const minY = -2.55;
-      const maxY = -0.48;
+      const maxY = -1.05;
       const minZ = poolBack + 0.85;
       const maxZ = poolFront - 0.85;
       if (position.x < minX + 1.6) fishDesired.x += (minX + 1.6 - position.x) * 0.55;
@@ -2639,28 +2283,6 @@ export function createWaterWorld(options: WaterWorldOptions): WaterWorld | null 
     }
   }
 
-  function updateWaterSurface() {
-    const positions = waterGeometry.attributes.position;
-    let heightSum = 0;
-
-    for (let index = 0; index < positions.count; index++) {
-      const worldX = baseWaterPositions[index * 3];
-      const worldZ = baseWaterPositions[index * 3 + 2] + water.position.z;
-      const height = sampleWaveHeight(worldX, worldZ);
-      surfaceHeightSamples[index] = height;
-      heightSum += height;
-    }
-
-    const meanHeight = heightSum / positions.count;
-    waterLevelOffset += meanHeight;
-    for (let index = 0; index < positions.count; index++) {
-      positions.setY(index, surfaceHeightSamples[index] - meanHeight);
-    }
-
-    positions.needsUpdate = true;
-    waterGeometry.computeVertexNormals();
-  }
-
   function resize() {
     const bounds = stage.getBoundingClientRect();
     if (!bounds.width || !bounds.height) return;
@@ -2670,186 +2292,18 @@ export function createWaterWorld(options: WaterWorldOptions): WaterWorld | null 
     renderer.setSize(bounds.width, bounds.height, false);
     camera.aspect = bounds.width / bounds.height;
     camera.updateProjectionMatrix();
+    surface.setSize(bounds.width, bounds.height, pixelRatio);
   }
 
-  function addRipple(x: number, y: number, strength: number, announce = true) {
-    for (const sample of rippleKernel) {
-      const wrappedX = (Math.round(x + sample.column) + waveSize) % waveSize;
-      const wrappedY = (Math.round(y + sample.row) + waveSize) % waveSize;
-      const index = wrappedY * waveSize + wrappedX;
-      waveData[index] += strength * (sample.positive - rippleBalance * sample.balancing);
-    }
-
-    if (announce) {
-      rippleCount++;
-      hint.textContent = `Ripple ${rippleCount} added — tap again or change the wind`;
-    }
-  }
-
-  function addRippleRing(x: number, z: number) {
-    const geometry = new THREE.RingGeometry(0.84, 1, 80);
-    const material = new THREE.MeshBasicMaterial({
-      color: 0xbaf8ff,
-      transparent: true,
-      opacity: 0.72,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    const mesh = new THREE.Mesh(geometry, material);
-    mesh.rotation.x = -Math.PI / 2;
-    mesh.renderOrder = 3;
-    scene.add(mesh);
-    visualRipples.push({ geometry, material, mesh, x, z, startedAt: elapsed });
-
-    while (visualRipples.length > 24) {
-      const oldest = visualRipples.shift();
-      if (!oldest) continue;
-      scene.remove(oldest.mesh);
-      oldest.geometry.dispose();
-      oldest.material.dispose();
-    }
-
-    disposableResources.push(geometry, material);
-  }
-
-  function rippleAtWorld(x: number, z: number, strength: number, announce = true, impactPosition?: { x: number; y: number }) {
-    const textureX = Math.floor(wrapUnit(x / repeatDistance) * waveSize);
-    const textureY = Math.floor(wrapUnit(z / repeatDistance) * waveSize);
-    addRipple(textureX, textureY, strength, announce);
-    addRippleRing(x, z);
-    if (announce && impactPosition) showRippleImpact(impactPosition.x, impactPosition.y);
-  }
-
-  function showRippleImpact(clientX: number, clientY: number) {
-    const stageBounds = stage.getBoundingClientRect();
-
-    rippleImpact.style.left = `${clientX - stageBounds.left}px`;
-    rippleImpact.style.top = `${clientY - stageBounds.top}px`;
-    rippleImpact.classList.remove("active");
-    void rippleImpact.offsetWidth;
-    rippleImpact.classList.add("active");
-    window.clearTimeout(rippleImpactTimeout);
-    rippleImpactTimeout = window.setTimeout(() => rippleImpact.classList.remove("active"), 1400);
-  }
-
-  function updateRippleRings() {
-    for (let index = visualRipples.length - 1; index >= 0; index--) {
-      const ripple = visualRipples[index];
-      const age = elapsed - ripple.startedAt;
-      const lifetime = 1.8;
-      if (age >= lifetime) {
-        scene.remove(ripple.mesh);
-        ripple.geometry.dispose();
-        ripple.material.dispose();
-        visualRipples.splice(index, 1);
-        continue;
-      }
-
-      const progress = age / lifetime;
-      const radius = 0.24 + progress * 2.7;
-      ripple.mesh.position.set(ripple.x, sampleWaveHeight(ripple.x, ripple.z) + 0.13, ripple.z);
-      ripple.mesh.scale.setScalar(radius);
-      ripple.material.opacity = 0.85 * (1 - progress) ** 1.4;
-    }
-  }
-
-  function updateWaves() {
-    const damping = 0.016 + wind * 0.012;
-
-    for (let y = 0; y < waveSize; y++) {
-      const above = ((y - 1 + waveSize) % waveSize) * waveSize;
-      const below = ((y + 1) % waveSize) * waveSize;
-      const row = y * waveSize;
-
-      for (let x = 0; x < waveSize; x++) {
-        const left = row + (x - 1 + waveSize) % waveSize;
-        const right = row + (x + 1) % waveSize;
-        const index = row + x;
-        const current = waveData[index];
-        const laplacian =
-          waveData[left] +
-          waveData[right] +
-          waveData[above + x] +
-          waveData[below + x] -
-          4 * current;
-
-        nextWaveData[index] =
-          2 * current -
-          previousWaveData[index] +
-          0.22 * laplacian -
-          damping * (current - previousWaveData[index]);
-      }
-    }
-
-    const oldPrevious = previousWaveData;
-    previousWaveData.set(waveData);
-    waveData.set(nextWaveData);
-    nextWaveData.set(oldPrevious);
-
-    // Keep the periodic wave field at its baseline so impulses cannot add water volume.
-    let currentMean = 0;
-    let previousMean = 0;
-    for (let index = 0; index < waveData.length; index++) {
-      currentMean += waveData[index];
-      previousMean += previousWaveData[index];
-    }
-    currentMean /= waveData.length;
-    previousMean /= previousWaveData.length;
-    for (let index = 0; index < waveData.length; index++) {
-      waveData[index] -= currentMean;
-      previousWaveData[index] -= previousMean;
-    }
-  }
-
-  function updateNormalTexture() {
-    const phase = elapsed * (0.3 + wind * 0.8);
-    const surfaceHeight = (x: number, y: number) => {
-      const sampleX = (x + waveSize) % waveSize;
-      const sampleY = (y + waveSize) % waveSize;
-      const u = sampleX / waveSize;
-      const v = sampleY / waveSize;
-      const index = sampleY * waveSize + sampleX;
-
-      return waveData[index] * 0.42 +
-        Math.sin((u * 3 + v * 2) * Math.PI * 2 + phase) * 0.12 +
-        Math.sin((u * 5 - v * 3) * Math.PI * 2 - phase * 0.7) * 0.065;
-    };
-
-    for (let y = 0; y < waveSize; y++) {
-      const row = y * waveSize;
-      const above = ((y - 1 + waveSize) % waveSize) * waveSize;
-      const below = ((y + 1) % waveSize) * waveSize;
-
-      for (let x = 0; x < waveSize; x++) {
-        const left = (x - 1 + waveSize) % waveSize;
-        const right = (x + 1) % waveSize;
-        const index = row + x;
-        const slopeX = (surfaceHeight(right, y) - surfaceHeight(left, y)) * 1.15;
-        const slopeZ = (surfaceHeight(x, y + 1) - surfaceHeight(x, y - 1)) * 1.15;
-        const normalX = clamp(-slopeX, -0.95, 0.95);
-        const normalZ = clamp(-slopeZ, -0.95, 0.95);
-        const normalY = Math.sqrt(Math.max(0.01, 1 - normalX * normalX - normalZ * normalZ));
-        const pixel = index * 4;
-
-        normalPixels[pixel] = Math.round((normalX * 0.5 + 0.5) * 255);
-        normalPixels[pixel + 1] = Math.round((normalZ * 0.5 + 0.5) * 255);
-        normalPixels[pixel + 2] = Math.round((normalY * 0.5 + 0.5) * 255);
-        normalPixels[pixel + 3] = 255;
-      }
-    }
-
-    normalTexture.needsUpdate = true;
-  }
-
-  function makeWindRipple() {
-    if (wind > 0 && frame % 15 === 0) {
-      addRipple(
-        Math.random() * waveSize,
-        waveSize * (0.18 + Math.random() * 0.64),
-        wind * 0.18,
-        false,
-      );
-    }
+  // Now and then something touches the surface: an insect, a fish rising, a seed falling.
+  let ambientRippleTimer = THREE.MathUtils.randFloat(1.5, 4);
+  function makeAmbientRipples(delta: number) {
+    ambientRippleTimer -= delta;
+    if (ambientRippleTimer > 0) return;
+    ambientRippleTimer = THREE.MathUtils.randFloat(3, 9);
+    const angle = Math.random() * Math.PI * 2;
+    const point = poolPoint(angle, poolBoundaryFactor(angle, 1) * Math.sqrt(Math.random()));
+    ripples.add(point.x, point.z, "droplet", THREE.MathUtils.randFloat(0.12, 0.28));
   }
 
   function animate(now: number) {
@@ -2857,9 +2311,9 @@ export function createWaterWorld(options: WaterWorldOptions): WaterWorld | null 
     previousFrameTime = now;
     elapsed += delta;
     frame++;
-    makeWindRipple();
-    updateWaves();
-    updateWaterSurface();
+    ripples.update(elapsed);
+    surface.update(elapsed, wind);
+    makeAmbientRipples(delta);
     updateShoreline(delta);
     meadow.update(elapsed, wind);
     updateSailboat(delta);
@@ -2867,24 +2321,33 @@ export function createWaterWorld(options: WaterWorldOptions): WaterWorld | null 
     updateDuck(delta);
     updateWaterCollisions();
     updateFish(delta);
-    updateNormalTexture();
-    updateRippleRings();
-    water.material.uniforms.time.value += delta * (0.2 + wind * 0.8);
+    splash.update(delta);
     if (autoOrbit && !cameraDragging && !sphereDragging) {
       cameraSpherical.theta += delta * 0.035;
       camera.position.copy(cameraTarget).add(cameraLookDirection.setFromSpherical(cameraSpherical));
       camera.lookAt(cameraTarget);
     }
-    renderer.render(scene, camera);
+    surface.render();
     if (running) animationFrame = window.requestAnimationFrame(animate);
   }
 
-  function dropAt(clientX: number, clientY: number, strength: number) {
+  let pebbleCount = 0;
+  const throwOrigin = new THREE.Vector3();
+  const throwRight = new THREE.Vector3();
+  function dropAt(clientX: number, clientY: number) {
     setPointerFromClient(clientX, clientY);
-    const intersection = raycaster.intersectObject(water, false)[0];
+    const intersection = raycaster.intersectObject(surface.mesh, false)[0];
     if (!intersection) return;
 
-    rippleAtWorld(intersection.point.x, intersection.point.z, strength, true, { x: clientX, y: clientY });
+    // An underarm lob from just in front of the viewer, slightly to the right.
+    camera.getWorldDirection(cameraDirection);
+    throwRight.crossVectors(cameraDirection, camera.up).normalize();
+    throwOrigin.copy(camera.position).addScaledVector(cameraDirection, 1.4).addScaledVector(throwRight, 0.35);
+    throwOrigin.y -= 0.9;
+    intersection.point.y = 0;
+    splash.throwPebble(throwOrigin, intersection.point);
+    pebbleCount++;
+    hint.textContent = `Pebble ${pebbleCount} thrown. Tap the water again, or change the wind.`;
   }
 
   function handleSailboatKeyDown(event: KeyboardEvent) {
@@ -2977,7 +2440,7 @@ export function createWaterWorld(options: WaterWorldOptions): WaterWorld | null 
     if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
     canvas.style.cursor = "grab";
     if (allowClickRipple && cameraDragDistance < 6) {
-      dropAt(cameraDragStart.x, cameraDragStart.y, 1.65);
+      dropAt(cameraDragStart.x, cameraDragStart.y);
     }
   }
 
@@ -2986,13 +2449,12 @@ export function createWaterWorld(options: WaterWorldOptions): WaterWorld | null 
 
   function dropRandomStone() {
     const bounds = canvas.getBoundingClientRect();
-    dropAt(bounds.left + bounds.width * (0.3 + Math.random() * 0.4), bounds.top + bounds.height * (0.3 + Math.random() * 0.4), 1.8);
+    dropAt(bounds.left + bounds.width * (0.3 + Math.random() * 0.4), bounds.top + bounds.height * (0.45 + Math.random() * 0.3));
   }
 
   const resizeObserver = new ResizeObserver(resize);
   resizeObserver.observe(stage);
   resize();
-  rippleAtWorld(0, (poolBack + poolFront) / 2, 0.65, false);
   let running = false;
   function start() {
     if (running) return;
@@ -3013,15 +2475,15 @@ export function createWaterWorld(options: WaterWorldOptions): WaterWorld | null 
 
   function dispose() {
     stop();
-    window.clearTimeout(rippleImpactTimeout);
     keyTarget.removeEventListener("keydown", handleSailboatKeyDown as EventListener);
     keyTarget.removeEventListener("keyup", handleSailboatKeyUp as EventListener);
     keyTarget.removeEventListener("blur", clearSailboatKeys);
     visibilityObserver.disconnect();
     resizeObserver.disconnect();
-    normalTexture.dispose();
     for (const resource of disposableResources) resource.dispose();
-    water.material.dispose();
+    splash.dispose();
+    surface.dispose();
+    ripples.dispose();
     renderer.dispose();
   }
 

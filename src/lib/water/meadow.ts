@@ -465,7 +465,7 @@ export function buildMeadow(ctx: MeadowContext): Meadow {
   // ---------- Lily pads ----------
   const padGeometry = new THREE.CircleGeometry(0.34, 18, 0.25, Math.PI * 2 - 0.5);
   padGeometry.rotateX(-Math.PI / 2);
-  const padMaterial = new THREE.MeshStandardMaterial({ color: 0x4a6a2e, roughness: 0.45, side: THREE.DoubleSide });
+  const padMaterial = new THREE.MeshStandardMaterial({ color: 0x3f5e26, roughness: 0.62, side: THREE.DoubleSide });
   const flowerGeometry = new THREE.ConeGeometry(0.09, 0.1, 7, 1, true);
   const flowerMaterial = new THREE.MeshStandardMaterial({ color: 0xf2e4e8, roughness: 0.6, side: THREE.DoubleSide });
   const padCount = lite ? 50 : 80;
@@ -486,7 +486,7 @@ export function buildMeadow(ctx: MeadowContext): Meadow {
     transform.scale.setScalar(THREE.MathUtils.randFloat(0.6, 1.3));
     transform.updateMatrix();
     pads.setMatrixAt(i, transform.matrix);
-    color.setHSL(THREE.MathUtils.randFloat(0.2, 0.27), 0.45, THREE.MathUtils.randFloat(0.55, 0.85));
+    color.setHSL(THREE.MathUtils.randFloat(0.2, 0.27), 0.4, THREE.MathUtils.randFloat(0.4, 0.62));
     pads.setColorAt(i, color);
     if (flowerIndex < 12 && Math.random() < 0.14) {
       transform.position.y += 0.06;
