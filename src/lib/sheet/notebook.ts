@@ -16,6 +16,7 @@ import type { PlotSpec } from "../calc/plot";
 import { evaluateSheet, type RegionOutcome } from "../calc/sheet";
 import { parseDisplayUnit } from "../calc/units";
 import { exampleSheet } from "./example";
+import { KEYPAD_LAYOUTS } from "./keypad";
 import { drawPlot, PLOT_HEIGHT, PLOT_WIDTH, traceColour } from "./plot-view";
 
 export const CELL = 20;
@@ -42,6 +43,12 @@ export interface SheetData {
 MathfieldElement.fontsDirectory = null; // fonts.css above supplies them
 MathfieldElement.soundsDirectory = null;
 
+/** Phones and tablets: no physical keyboard, so maths gets an on-screen keypad. */
+const TOUCH = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
+if (TOUCH && typeof window !== "undefined" && window.mathVirtualKeyboard) {
+  window.mathVirtualKeyboard.layouts = KEYPAD_LAYOUTS as never;
+}
+
 const newId = () => Math.random().toString(36).slice(2, 10);
 
 function load(): SheetData {
@@ -66,6 +73,29 @@ export function mountNotebook(root: HTMLElement) {
   const elements = new Map<string, HTMLElement>();
   let cross: { x: number; y: number } | null = null;
   let pendingField: MathfieldElement | null = null;
+
+  // On touch screens there's no keyboard to start typing with, so a tap on the paper offers
+  // the three kinds of region instead. Choosing one focuses it inside the tap, which is what
+  // lets the phone open its keyboard (or MathLive's keypad).
+  const chooser = document.createElement("div");
+  chooser.className = "chooser";
+  chooser.hidden = true;
+  chooser.setAttribute("role", "toolbar");
+  chooser.setAttribute("aria-label", "Add a region here");
+  for (const [kind, label] of [["math", "Math"], ["text", "Text"], ["plot", "Plot"]] as const) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = label;
+    button.addEventListener("click", (event) => {
+      event.stopPropagation();
+      if (!cross) return;
+      const { x, y } = cross;
+      addRegion(kind, x, y);
+    });
+    chooser.append(button);
+  }
+  chooser.addEventListener("pointerdown", (event) => event.stopPropagation());
+  canvas.append(chooser);
 
   // ---------------------------------------------------------------- persistence
   let saveTimer = 0;
@@ -113,6 +143,7 @@ export function mountNotebook(root: HTMLElement) {
   function hideCrosshair() {
     cross = null;
     crosshair.hidden = true;
+    chooser.hidden = true;
   }
 
   function regionAt(x: number, y: number) {
@@ -284,7 +315,6 @@ export function mountNotebook(root: HTMLElement) {
   function createMathElement(region: RegionData) {
     const element = shell(region);
     const field = new MathfieldElement();
-    field.setAttribute("math-virtual-keyboard-policy", "manual");
     field.setAttribute("aria-label", "Math region");
     const result = document.createElement("span");
     result.className = "result";
@@ -308,9 +338,10 @@ export function mountNotebook(root: HTMLElement) {
       }
     }, { capture: true });
     field.addEventListener("focusout", () => {
+      // Give a just-created field time to take focus before treating it as abandoned.
       setTimeout(() => {
-        if (!(region.latex ?? "").trim() && document.activeElement !== field) removeRegion(region);
-      }, 0);
+        if (!(region.latex ?? "").trim() && document.activeElement !== field && !field.hasFocus()) removeRegion(region);
+      }, 250);
     });
     return { element, field };
   }
@@ -353,7 +384,6 @@ export function mountNotebook(root: HTMLElement) {
     grid.className = "plot-grid";
     const makeField = (part: "y" | "x" | "xMin" | "xMax", label: string) => {
       const field = new MathfieldElement();
-      field.setAttribute("math-virtual-keyboard-policy", "manual");
       field.setAttribute("aria-label", label);
       field.dataset.part = part;
       field.addEventListener("input", () => {
@@ -407,8 +437,11 @@ export function mountNotebook(root: HTMLElement) {
 
   /** MathLive only exposes its options once the field is in the document. */
   function configureField(field: MathfieldElement, latex: string) {
+    // Touch: MathLive's keypad opens on focus. Desktop: the physical keyboard is enough.
+    field.mathVirtualKeyboardPolicy = TOUCH ? "auto" : "manual";
     field.smartFence = true;
     field.inlineShortcuts = { ...field.inlineShortcuts, ":": "\\coloneq" };
+    if (TOUCH) field.addEventListener("focusin", () => window.mathVirtualKeyboard.show());
     field.menuItems = [];
     field.value = latex;
   }
@@ -453,9 +486,23 @@ export function mountNotebook(root: HTMLElement) {
       window.setTimeout(() => {
         if (pendingField === field) pendingField = null;
       }, 1500);
+      // A brand-new field finishes mounting a moment later; focus again once it has.
+      const focusField = () => {
+        if (field.hasFocus()) return;
+        field.focus();
+        if (TOUCH) window.mathVirtualKeyboard.show();
+      };
       field.focus();
+      if (!field.hasFocus()) {
+        field.addEventListener("mount", focusField, { once: true });
+        requestAnimationFrame(focusField);
+        window.setTimeout(focusField, 120);
+      } else if (TOUCH) {
+        window.mathVirtualKeyboard.show();
+      }
       if (initialKey) field.executeCommand(["typedText", initialKey, { simulateKeystroke: true }]);
     } else if ("body" in created) {
+      if (TOUCH && window.mathVirtualKeyboard.visible) window.mathVirtualKeyboard.hide();
       created.body.focus();
     } else {
       growPaper();
@@ -479,6 +526,11 @@ export function mountNotebook(root: HTMLElement) {
     const bounds = canvas.getBoundingClientRect();
     showCrosshair(Math.round((event.clientX - bounds.left) / CELL), Math.round((event.clientY - bounds.top) / CELL));
     event.preventDefault();
+    if (TOUCH || event.pointerType === "touch") {
+      chooser.hidden = false;
+      chooser.style.left = `${cross!.x * CELL}px`;
+      chooser.style.top = `${cross!.y * CELL + 14}px`;
+    }
   });
 
   document.addEventListener("keydown", (event) => {
@@ -493,6 +545,18 @@ export function mountNotebook(root: HTMLElement) {
   document.addEventListener("pointerdown", () => {
     pendingField = null;
   }, { capture: true });
+
+  // While MathLive's keypad is open it pulls focus back to the last maths field. Close it as
+  // soon as anything else (a text region, a title box) takes focus, so the phone's own
+  // keyboard can open there instead.
+  if (TOUCH) {
+    document.addEventListener("focusin", (event) => {
+      const target = event.target as HTMLElement;
+      if (target.closest?.("math-field") || target.tagName === "MATH-FIELD") return;
+      if (target.closest?.(".ML__keyboard")) return;
+      if (window.mathVirtualKeyboard.visible) window.mathVirtualKeyboard.hide();
+    }, { capture: true });
+  }
 
   canvas.addEventListener("keydown", (event) => {
     if (!cross || event.target !== canvas) return;

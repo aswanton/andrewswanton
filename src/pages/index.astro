@@ -581,6 +581,41 @@ const demo = [
     outline: none;
   }
 
+  /* Phones: one scrollable row of tools, so the sheet keeps the screen */
+  @media (max-width: 640px) {
+    .toolbar { flex-wrap: nowrap; padding: 8px 12px; }
+    .toolbar-title { display: none; }
+    .tools { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+    .tools::-webkit-scrollbar { display: none; }
+    .tools button, .help summary { white-space: nowrap; }
+    .help { position: static; }
+    .help-panel { position: fixed; left: 12px; right: 12px; top: 56px; width: auto; max-height: 70vh; overflow-y: auto; }
+  }
+
+  /* Touch: what to add where you tapped */
+  .chooser {
+    position: absolute;
+    z-index: 6;
+    display: flex;
+    gap: 6px;
+    padding: 6px;
+    border: 1px dashed var(--pencil);
+    background: var(--paper);
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.15);
+    transform: translateX(-10px);
+  }
+  .chooser[hidden] { display: none; }
+  .chooser button {
+    min-width: 64px;
+    padding: 8px 12px;
+    border: 1px solid rgba(58, 120, 168, 0.5);
+    border-radius: 3px;
+    background: transparent;
+    color: var(--paper-ink);
+    font-size: 17px;
+  }
+  .chooser button:active { background: rgba(58, 120, 168, 0.15); }
+
   /* ---------- Plots ---------- */
   .region.plot { align-items: flex-start; padding: 6px 8px; margin-top: 0; }
   .plot-grid {
