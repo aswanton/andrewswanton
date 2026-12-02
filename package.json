@@ -12,7 +12,7 @@
     "astro": "astro"
   },
   "dependencies": {
-    "astro": "^7.4.2",
+    "astro": "^7.4.14",
     "mathjs": "^15.3.0",
     "mathlive": "^0.111.4"
   }
