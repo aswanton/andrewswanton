@@ -307,7 +307,7 @@ export function createWorld(options: WorldOptions): World | null {
     }
   }
 
-  const debug = { renderer, scene, camera, terrain, get player() { return player; }, atmosphere, step: (dt: number, n = 1) => { for (let i = 0; i < n; i++) step(dt); } };
+  const debug = { renderer, scene, camera, terrain, flora, get player() { return player; }, atmosphere, step: (dt: number, n = 1) => { for (let i = 0; i < n; i++) step(dt); } };
   if (import.meta.env.DEV) (window as any).__world = debug;
   const keys = new Set<string>();
   const KEYMAP: Record<string, string> = {
