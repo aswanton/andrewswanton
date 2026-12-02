@@ -172,17 +172,10 @@ const demo = [
   import { mountNotebook } from "../lib/sheet/notebook";
   mountNotebook(document.querySelector<HTMLElement>("[data-notebook]")!);
 
-  // The toolbar only needs a background once it's pinned to the top with the sheet under it.
+  // The toolbar only shows once it's pinned to the top with the sheet under it.
   const toolbar = document.querySelector<HTMLElement>(".toolbar")!;
-  let queued = false;
-  const update = () => {
-    queued = false;
-    toolbar.classList.toggle("stuck", toolbar.getBoundingClientRect().top <= 0.5);
-  };
-  addEventListener("scroll", () => {
-    if (!queued) requestAnimationFrame(update);
-    queued = true;
-  }, { passive: true });
+  const update = () => toolbar.classList.toggle("stuck", toolbar.getBoundingClientRect().top <= 0.5);
+  addEventListener("scroll", update, { passive: true });
   addEventListener("resize", update);
   update();
 </script>
@@ -354,16 +347,19 @@ const demo = [
     gap: 10px 20px;
     /* Full-width bar, but its contents line up with the 880px pages. */
     padding: 10px max(16px, calc((100% - 880px) / 2));
-    /* Transparent while it sits between the pages; solid once it's stuck over the sheet. */
-    background: transparent;
-    border-bottom: 1px solid transparent;
-    transition: background-color 0.2s ease, border-color 0.2s ease;
+    /* Hidden while it sits between the pages; fades in once it's pinned over the sheet. */
+    background: color-mix(in srgb, var(--desk) 94%, transparent);
+    backdrop-filter: blur(6px);
+    border-bottom: 1px solid color-mix(in srgb, var(--desk-ink) 12%, transparent);
+    opacity: 0;
+    visibility: hidden;
+    transition: opacity 0.25s ease, visibility 0s linear 0.25s;
     scroll-margin-top: 0;
   }
   .toolbar.stuck {
-    background: color-mix(in srgb, var(--desk) 94%, transparent);
-    backdrop-filter: blur(6px);
-    border-bottom-color: color-mix(in srgb, var(--desk-ink) 12%, transparent);
+    opacity: 1;
+    visibility: visible;
+    transition: opacity 0.25s ease, visibility 0s;
   }
   .toolbar-title { font-size: 19px; font-style: italic; }
   .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
