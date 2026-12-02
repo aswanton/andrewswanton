@@ -5,7 +5,7 @@
 // (a T, drawn with a dot). Wires that merely cross get a hop. While placing, moving or wiring,
 // dashed guides show when pins line up, and the pin or wire you're about to connect to glows.
 
-export type PartType = "R" | "C" | "L" | "NPN" | "NMOS" | "OPAMP" | "GND";
+export type PartType = "R" | "C" | "L" | "D" | "NPN" | "NMOS" | "PMOS" | "OPAMP" | "V" | "VCC" | "GND";
 
 export interface Point {
   x: number;
@@ -21,6 +21,9 @@ export interface Part {
   rot: 0 | 1 | 2 | 3;
   label: string;
   value: string;
+  /** Where the designator / value text sits, relative to the part, once moved by hand. */
+  labelAt?: Point;
+  valueAt?: Point;
 }
 
 export interface Wire {
@@ -122,6 +125,35 @@ export const SYMBOLS: Record<PartType, Symbol> = {
     extras: (rotate) => [arrowhead({ x: -5, y: 0 }, { x: 4, y: 0 }, rotate)],
     box: { w: 26, h: 30 }, label: { x: 30, y: -6 },
   },
+  D: {
+    name: "Diode", prefix: "D", defaultValue: "1N4148",
+    // anode left, cathode right
+    pins: [{ x: -30, y: 0 }, { x: 30, y: 0 }],
+    path: "M-30 0 L-8 0 M-8 -9 L-8 9 L8 0 Z M8 -9 L8 9 M8 0 L30 0",
+    box: { w: 30, h: 10 }, label: { x: 0, y: -19 },
+  },
+  PMOS: {
+    name: "MOSFET (P-channel)", prefix: "M", defaultValue: "BSS84",
+    // G left, S top, D bottom; body arrow points out of the channel
+    pins: [{ x: -30, y: 0 }, { x: 10, y: -30 }, { x: 10, y: 30 }],
+    path: "M-30 0 L-12 0 M-12 -12 L-12 12 M-6 -14 L-6 -7 M-6 -3 L-6 3 M-6 7 L-6 14 M-6 -10 L10 -10 L10 -30 M-6 10 L10 10 L10 30 M-6 0 L10 0 L10 -10",
+    extras: (rotate) => [arrowhead({ x: 8, y: 0 }, { x: -2, y: 0 }, rotate)],
+    box: { w: 26, h: 30 }, label: { x: 30, y: -6 },
+  },
+  V: {
+    name: "Voltage source", prefix: "V", defaultValue: "5 V",
+    // + top, − bottom
+    pins: [{ x: 0, y: -30 }, { x: 0, y: 30 }],
+    path: "M0 -30 L0 -16 M0 16 L0 30 M16 0 A16 16 0 1 1 -16 0 A16 16 0 1 1 16 0",
+    extras: (rotate) => [textAt(rotate({ x: 0, y: -7 }), "+", 13), textAt(rotate({ x: 0, y: 8 }), "−", 13)],
+    box: { w: 17, h: 30 }, label: { x: 22, y: 0 },
+  },
+  VCC: {
+    name: "Power net", prefix: "", defaultValue: "VCC",
+    pins: [{ x: 0, y: 0 }],
+    path: "M0 0 L0 -12 M-10 -12 L10 -12",
+    box: { w: 11, h: 14 }, label: { x: 0, y: -22 },
+  },
   OPAMP: {
     name: "Op-amp", prefix: "U", defaultValue: "",
     // − input, + input, output
@@ -133,8 +165,10 @@ export const SYMBOLS: Record<PartType, Symbol> = {
   GND: { name: "Ground", prefix: "", defaultValue: "", pins: [{ x: 0, y: 0 }], path: "M0 0 L0 10 M-10 10 L10 10 M-6 14 L6 14 M-2 18 L2 18", box: { w: 11, h: 20 }, label: { x: 0, y: 0 } },
 };
 
-export const PALETTE: PartType[] = ["R", "C", "L", "NPN", "NMOS", "OPAMP", "GND"];
-const PALETTE_LABELS: Record<PartType, string> = { R: "R", C: "C", L: "L", NPN: "BJT", NMOS: "FET", OPAMP: "Op-amp", GND: "GND" };
+export const PALETTE: PartType[] = ["R", "C", "L", "D", "NPN", "NMOS", "PMOS", "OPAMP", "V", "VCC", "GND"];
+const PALETTE_LABELS: Record<PartType, string> = {
+  R: "R", C: "C", L: "L", D: "Diode", NPN: "BJT", NMOS: "N-FET", PMOS: "P-FET", OPAMP: "Op-amp", V: "Source", VCC: "VCC", GND: "GND",
+};
 
 // ---------------------------------------------------------------- geometry
 
@@ -236,6 +270,8 @@ export function createSchematicEditor(data: SchematicData, onChange: () => void)
   for (const type of PALETTE) addButton(type, PALETTE_LABELS[type], `Place ${SYMBOLS[type].name}`, () => setTool({ kind: "place", type }));
   addButton("rotate", "⟳", "Rotate (R)", () => rotateSelection());
   addButton("delete", "Delete", "Delete selection (Del)", () => deleteSelection());
+  addButton("undo", "↶", "Undo (Ctrl/⌘+Z)", () => undo());
+  addButton("redo", "↷", "Redo (Ctrl/⌘+Shift+Z)", () => redo());
 
   // ---- drawing surface
   const svg = document.createElementNS(SVG, "svg");
@@ -255,6 +291,7 @@ export function createSchematicEditor(data: SchematicData, onChange: () => void)
   let drawing: Point[] | null = null;
   let verticalFirst = false;
   let dragging: { part: Part; offset: Point; attached: Array<{ wire: Wire; end: 0 | -1 }> } | null = null;
+  let draggingText: { part: Part; field: "label" | "value"; offset: Point } | null = null;
   let hover: Point | null = null;
 
   function setTool(next: Tool) {
@@ -269,9 +306,97 @@ export function createSchematicEditor(data: SchematicData, onChange: () => void)
     render();
   }
 
-  function changed() {
+  // ---- history: a snapshot after every change
+  const snapshot = () => JSON.stringify({ width: data.width, height: data.height, parts: data.parts, wires: data.wires });
+  const history: string[] = [snapshot()];
+  let historyIndex = 0;
+
+  function restore(state: string) {
+    const parsed = JSON.parse(state) as SchematicData;
+    data.width = parsed.width;
+    data.height = parsed.height;
+    data.parts = parsed.parts;
+    data.wires = parsed.wires;
+    selected = null;
+    drawing = null;
+    dragging = null;
     onChange();
     render();
+  }
+
+  function undo() {
+    if (drawing) {
+      drawing = null;
+      render();
+      return;
+    }
+    if (historyIndex === 0) return;
+    historyIndex--;
+    restore(history[historyIndex]);
+  }
+
+  function redo() {
+    if (historyIndex >= history.length - 1) return;
+    historyIndex++;
+    restore(history[historyIndex]);
+  }
+
+  function changed() {
+    cutThroughParts();
+    const state = snapshot();
+    if (state !== history[historyIndex]) {
+      history.splice(historyIndex + 1);
+      history.push(state);
+      if (history.length > 200) history.shift();
+      historyIndex = history.length - 1;
+    }
+    updateHistoryButtons();
+    onChange();
+    render();
+  }
+
+  function updateHistoryButtons() {
+    buttons.get("undo")?.toggleAttribute("disabled", historyIndex === 0);
+    buttons.get("redo")?.toggleAttribute("disabled", historyIndex >= history.length - 1);
+  }
+
+  /**
+   * LTspice-style: where a straight run of wire passes over two pins of the same part, the
+   * wire connects at both pins and the stretch across the part's body is removed. A single
+   * pin lying on a wire simply connects there (shown with a dot).
+   */
+  function cutThroughParts() {
+    const onSegment = (p: Point, a: Point, b: Point) =>
+      (Math.abs(a.y - b.y) < 0.5 && Math.abs(p.y - a.y) < 0.5 && p.x >= Math.min(a.x, b.x) - 0.5 && p.x <= Math.max(a.x, b.x) + 0.5) ||
+      (Math.abs(a.x - b.x) < 0.5 && Math.abs(p.x - a.x) < 0.5 && p.y >= Math.min(a.y, b.y) - 0.5 && p.y <= Math.max(a.y, b.y) + 0.5);
+    for (let guard = 0; guard < 50; guard++) {
+      let cut = false;
+      outer: for (const part of data.parts) {
+        const pins = pinsOf(part);
+        if (pins.length < 2) continue;
+        for (let w = 0; w < data.wires.length; w++) {
+          const wire = data.wires[w];
+          for (let k = 0; k < wire.points.length - 1; k++) {
+            const a = wire.points[k];
+            const b = wire.points[k + 1];
+            const hits = pins.filter((pin) => onSegment(pin, a, b));
+            if (hits.length < 2) continue;
+            // The two pins furthest apart along the segment bound the part's body.
+            const along = (p: Point) => Math.abs(p.x - a.x) + Math.abs(p.y - a.y);
+            hits.sort((p, q) => along(p) - along(q));
+            const near = hits[0];
+            const far = hits[hits.length - 1];
+            const before = tidy([...wire.points.slice(0, k + 1), near]);
+            const after = tidy([far, ...wire.points.slice(k + 1)]);
+            const replacement = [before, after].filter((points) => points.length >= 2).map((points, index) => ({ id: index === 0 ? wire.id : newId("w"), points }));
+            data.wires.splice(w, 1, ...replacement);
+            cut = true;
+            break outer;
+          }
+        }
+      }
+      if (!cut) return;
+    }
   }
 
   function localPoint(event: PointerEvent | MouseEvent): Point {
@@ -370,6 +495,8 @@ export function createSchematicEditor(data: SchematicData, onChange: () => void)
     if (!part) return;
     const before = pinsOf(part);
     part.rot = ((part.rot + 1) % 4) as Part["rot"];
+    delete part.labelAt;
+    delete part.valueAt;
     // Keep attached wires attached.
     const after = pinsOf(part);
     before.forEach((old, index) => moveWireEnds(old, after[index]));
@@ -436,11 +563,39 @@ export function createSchematicEditor(data: SchematicData, onChange: () => void)
     changed();
   }
 
-  function editLabel(part: Part) {
-    const text = window.prompt(`${part.label || SYMBOLS[part.type].name}: value`, part.value);
-    if (text === null) return;
-    part.value = text.trim();
-    changed();
+  /** Edit a designator or value in place, with a small box over the text. */
+  function editText(part: Part, field: "label" | "value") {
+    root.querySelector(".schematic-edit")?.remove();
+    const at = textPositions(part)[field];
+    const input = document.createElement("input");
+    input.className = "schematic-edit";
+    input.value = part[field];
+    input.setAttribute("aria-label", field === "label" ? "Designator" : "Value");
+    const svgBox = svg.getBoundingClientRect();
+    const rootBox = root.getBoundingClientRect();
+    input.style.left = `${svgBox.left - rootBox.left + part.x + at.x - 4}px`;
+    input.style.top = `${svgBox.top - rootBox.top + part.y + at.y - 11}px`;
+    root.append(input);
+    input.focus();
+    input.select();
+    let done = false;
+    const finish = (commit: boolean) => {
+      if (done) return;
+      done = true;
+      if (commit && input.value.trim() !== part[field]) {
+        part[field] = input.value.trim();
+        changed();
+      }
+      input.remove();
+      svg.focus({ preventScroll: true });
+    };
+    input.addEventListener("keydown", (event) => {
+      event.stopPropagation();
+      if (event.key === "Enter") finish(true);
+      if (event.key === "Escape") finish(false);
+    });
+    input.addEventListener("blur", () => finish(true));
+    input.addEventListener("pointerdown", (event) => event.stopPropagation());
   }
 
   // ---- pointer
@@ -468,7 +623,20 @@ export function createSchematicEditor(data: SchematicData, onChange: () => void)
       render();
       return;
     }
-    // select
+    // select: a designator or value grabs just that text
+    const textTarget = (event.target as Element).closest?.("[data-field]");
+    if (textTarget) {
+      const textPart = data.parts.find((candidate) => candidate.id === textTarget.getAttribute("data-part"));
+      const field = textTarget.getAttribute("data-field") as "label" | "value";
+      if (textPart) {
+        selected = { kind: "part", id: textPart.id };
+        const at = textPositions(textPart)[field];
+        draggingText = { part: textPart, field, offset: { x: p.x - (textPart.x + at.x), y: p.y - (textPart.y + at.y) } };
+        svg.setPointerCapture(event.pointerId);
+        render();
+        return;
+      }
+    }
     const part = partAt(p);
     if (part) {
       selected = { kind: "part", id: part.id };
@@ -491,6 +659,12 @@ export function createSchematicEditor(data: SchematicData, onChange: () => void)
     const p = localPoint(event);
     cursor = { x: snap(p.x), y: snap(p.y) };
     hover = tool.kind === "wire" ? nearestNode(p) : null;
+    if (draggingText) {
+      const { part, field, offset } = draggingText;
+      const at = { x: Math.round(p.x - offset.x - part.x), y: Math.round(p.y - offset.y - part.y) };
+      if (field === "label") part.labelAt = at;
+      else part.valueAt = at;
+    }
     if (dragging) {
       const part = dragging.part;
       const before = pinsOf(part);
@@ -511,8 +685,9 @@ export function createSchematicEditor(data: SchematicData, onChange: () => void)
   });
 
   const endDrag = () => {
-    if (dragging) {
+    if (dragging || draggingText) {
       dragging = null;
+      draggingText = null;
       changed();
     }
   };
@@ -530,12 +705,25 @@ export function createSchematicEditor(data: SchematicData, onChange: () => void)
       finishWire(drawing);
       return;
     }
+    const textTarget = (event.target as Element).closest?.("[data-field]");
+    if (textTarget) {
+      const textPart = data.parts.find((candidate) => candidate.id === textTarget.getAttribute("data-part"));
+      if (textPart) editText(textPart, textTarget.getAttribute("data-field") as "label" | "value");
+      return;
+    }
     const part = partAt(p);
-    if (part && part.type !== "GND") editLabel(part);
+    if (part && part.type !== "GND") editText(part, "value");
   });
 
   svg.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") {
+    if ((event.metaKey || event.ctrlKey) && (event.key === "z" || event.key === "Z")) {
+      if (event.shiftKey) redo();
+      else undo();
+    } else if ((event.metaKey || event.ctrlKey) && (event.key === "y" || event.key === "Y")) {
+      redo();
+    } else if (event.metaKey || event.ctrlKey || event.altKey) {
+      return;
+    } else if (event.key === "Escape") {
       if (drawing && drawing.length > 1) finishWire(drawing);
       else setTool({ kind: "select" });
     } else if (event.key === "r" || event.key === "R") {
@@ -598,25 +786,53 @@ export function createSchematicEditor(data: SchematicData, onChange: () => void)
     }
     el("path", { d: symbol.path, fill: part.type === "OPAMP" ? "rgba(255,255,255,0.6)" : "none", stroke: INK, "stroke-width": 1.6, "stroke-linejoin": "round", "stroke-linecap": "round" }, body);
     for (const extra of symbol.extras?.(rotate) ?? []) group.append(extra);
-    if (part.label || part.value) {
-      const anchor = rotate(symbol.label);
-      const vertical = part.rot % 2 === 1 && (part.type === "R" || part.type === "C" || part.type === "L");
-      const text = el("text", {
-        x: vertical ? anchor.x + (anchor.x >= 0 ? 4 : -4) : anchor.x,
-        y: anchor.y,
-        "font-size": 13,
-        "text-anchor": vertical ? (anchor.x >= 0 ? "start" : "end") : part.type === "NPN" || part.type === "NMOS" ? "start" : "middle",
-        "dominant-baseline": "central",
-        fill: INK,
-        class: "schematic-label",
-      }, group);
-      const name = el("tspan", { "font-style": "italic" }, text);
-      name.textContent = part.label;
-      if (part.value) {
-        const value = el("tspan", { dx: 5 }, text);
-        value.textContent = part.value;
+    if (!options.ghost) {
+      const positions = textPositions(part);
+      const isSelected = options.selected;
+      for (const field of ["label", "value"] as const) {
+        const content = part[field];
+        if (!content) continue;
+        const at = positions[field];
+        const text = el("text", {
+          x: at.x,
+          y: at.y,
+          "font-size": 13,
+          "text-anchor": positions.anchor,
+          "dominant-baseline": "central",
+          "font-style": field === "label" ? "italic" : "normal",
+          fill: INK,
+          class: "schematic-label",
+          "data-part": part.id,
+          "data-field": field,
+          style: "cursor: move",
+        }, group);
+        text.textContent = content;
+        if (isSelected) text.setAttribute("text-decoration", "underline");
       }
     }
+  }
+
+  /** Default spots for designator and value: stacked beside or above the symbol, text upright. */
+  function textPositions(part: Part): { label: Point; value: Point; anchor: "start" | "middle" | "end" } {
+    const base = rotatePoint(SYMBOLS[part.type].label, part.rot);
+    const anchor = Math.abs(base.x) < 1 ? "middle" : base.x > 0 ? "start" : "end";
+    let label: Point;
+    let value: Point;
+    if (anchor === "middle") {
+      if (base.y < 0) {
+        label = { x: base.x, y: base.y - 14 };
+        value = { x: base.x, y: base.y };
+      } else {
+        label = { x: base.x, y: base.y };
+        value = { x: base.x, y: base.y + 14 };
+      }
+    } else {
+      label = { x: base.x, y: base.y - 7 };
+      value = { x: base.x, y: base.y + 8 };
+    }
+    // A part with only a value (power nets) puts it where the designator would go.
+    if (!part.label) value = SYMBOLS[part.type].prefix ? value : { x: base.x, y: base.y };
+    return { label: part.labelAt ?? label, value: part.valueAt ?? value, anchor };
   }
 
   function render() {
@@ -738,5 +954,6 @@ export function createSchematicEditor(data: SchematicData, onChange: () => void)
   }
 
   setTool({ kind: "select" });
+  updateHistoryButtons();
   return { element: root, render };
 }

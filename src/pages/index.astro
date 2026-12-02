@@ -136,7 +136,7 @@ const demo = [
                 <tr><th>int, sum, sqrt</th><td>integral, sum, root</td></tr>
                 <tr><th>theta, pi</th><td>Greek letters</td></tr>
                 <tr><th>Plot</th><td>y expression(s) on the left (commas for more traces), the variable and its limits below</td></tr>
-                <tr><th>Schematic</th><td>pick a part and click to place; <kbd>R</kbd> rotates, <kbd>W</kbd> draws wires (click to bend, finish on a pin or wire), <kbd>/</kbd> flips the bend, <kbd>Del</kbd> deletes, double-click a part to edit its value</td></tr>
+                <tr><th>Schematic</th><td>pick a part and click to place; <kbd>R</kbd> rotates, <kbd>W</kbd> draws wires (click to bend, finish on a pin or wire), <kbd>/</kbd> flips the bend, <kbd>Del</kbd> deletes, <kbd>Ctrl/⌘ Z</kbd> undoes; drag or double-click a designator or value to move or edit it. A wire drawn through a part's pins connects to them.</td></tr>
               </tbody>
             </table>
             <p>Units are just names after a number: <span class="m">12 kN</span>, <span class="m">200 GPa</span>, <span class="m">8·10⁶ mm⁴</span>. Results come out in the simplest unit; click a result's unit to show it in another.</p>
@@ -594,6 +594,16 @@ const demo = [
     .help-panel { position: fixed; left: 12px; right: 12px; top: 56px; width: auto; max-height: 70vh; overflow-y: auto; }
   }
 
+  /* Alignment guides while dragging a region */
+  .guides { position: absolute; inset: 0; pointer-events: none; z-index: 8; }
+  .guide { position: absolute; }
+  .guide.vertical { width: 0; border-left: 1px dashed var(--red); }
+  .guide.horizontal { height: 0; border-top: 1px dashed var(--red); }
+  /* Equal-spacing markers: a bracket for each matching step */
+  .spacing { position: absolute; border-color: var(--red); border-style: solid; }
+  .spacing.vertical { width: 6px; border-width: 1px 0 1px 1px; }
+  .spacing.horizontal { height: 6px; border-width: 1px 1px 0 1px; }
+
   /* Touch: what to add where you tapped */
   .chooser {
     position: absolute;
@@ -621,17 +631,29 @@ const demo = [
   /* ---------- Schematics ---------- */
   .region.schematic { align-items: flex-start; padding: 4px; margin-top: 0; width: max-content; }
   .schematic { position: relative; display: flex; flex-direction: column; gap: 4px; }
+  /* Tools float just above the drawing while you're working in it, so the drawing keeps
+     exactly its own size on the sheet. */
   .schematic-bar {
+    position: absolute;
+    left: -4px;
+    bottom: calc(100% + 6px);
+    z-index: 7;
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     gap: 3px;
-    opacity: 0.35;
-    transition: opacity 0.15s;
+    padding: 4px;
+    background: var(--paper);
+    border: 1px dashed rgba(58, 120, 168, 0.55);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.12);
+    white-space: nowrap;
+    visibility: hidden;
+    opacity: 0;
+    transition: opacity 0.12s;
   }
   .region.schematic:hover .schematic-bar,
-  .region.schematic:focus-within .schematic-bar { opacity: 1; }
+  .region.schematic:focus-within .schematic-bar { visibility: visible; opacity: 1; }
   .schematic-bar button {
-    padding: 1px 8px;
+    padding: 1px 6px;
     border: 1px solid rgba(58, 120, 168, 0.45);
     border-radius: 2px;
     background: var(--paper);
@@ -650,6 +672,19 @@ const demo = [
     font-family: var(--serif);
   }
   .schematic-svg:focus-visible { border-color: var(--pencil); }
+  .schematic-edit {
+    position: absolute;
+    z-index: 3;
+    width: 110px;
+    padding: 1px 4px;
+    border: 1px solid var(--pencil);
+    border-radius: 2px;
+    background: var(--paper);
+    color: var(--paper-ink);
+    font-family: var(--serif);
+    font-size: 13px;
+  }
+  .schematic-bar button:disabled { opacity: 0.35; cursor: default; }
   .schematic-resize {
     position: absolute;
     right: -4px;

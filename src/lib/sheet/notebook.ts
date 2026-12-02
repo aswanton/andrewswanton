@@ -258,7 +258,163 @@ export function mountNotebook(root: HTMLElement) {
 
   function finishRegion(region: RegionData, element: HTMLElement) {
     const height = Math.max(1, Math.ceil(element.offsetHeight / CELL));
-    showCrosshair(region.x, region.y + height + 1);
+    showCrosshair(region.x, nextInColumn(region, height));
+  }
+
+  /** Where the next region below `region` goes: the column's usual step, or just below it. */
+  function nextInColumn(region: RegionData, height = heightCells(region)) {
+    const above = neighbour(region, "up");
+    const pitch = above ? region.y - above.y : 0;
+    return region.y + Math.max(height + 1, pitch);
+  }
+
+  // ---------------------------------------------------------------- alignment guides
+  // While a region is dragged, dashed lines show when its left, right, top or bottom edge
+  // lines up with the nearest other region on that line.
+  const guideLayer = document.createElement("div");
+  guideLayer.className = "guides";
+  guideLayer.setAttribute("aria-hidden", "true");
+  canvas.append(guideLayer);
+
+  function showGuides(moving: HTMLElement) {
+    guideLayer.replaceChildren();
+    const box = (el: HTMLElement) => ({ left: el.offsetLeft, top: el.offsetTop, right: el.offsetLeft + el.offsetWidth, bottom: el.offsetTop + el.offsetHeight });
+    const me = box(moving);
+    const others = [...elements.values()].filter((el) => el !== moving).map(box);
+    const tolerance = 3;
+    const vertical = (edge: "left" | "right") => {
+      let best: ReturnType<typeof box> | null = null;
+      let bestGap = Infinity;
+      for (const other of others) {
+        for (const otherEdge of ["left", "right"] as const) {
+          if (Math.abs(other[otherEdge] - me[edge]) > tolerance) continue;
+          const gap = other.top > me.bottom ? other.top - me.bottom : me.top > other.bottom ? me.top - other.bottom : 0;
+          if (gap < bestGap) {
+            bestGap = gap;
+            best = other;
+          }
+        }
+      }
+      if (!best) return;
+      const line = document.createElement("div");
+      line.className = "guide vertical";
+      line.style.left = `${me[edge]}px`;
+      line.style.top = `${Math.min(me.top, best.top) - 6}px`;
+      line.style.height = `${Math.max(me.bottom, best.bottom) - Math.min(me.top, best.top) + 12}px`;
+      guideLayer.append(line);
+    };
+    const horizontal = (edge: "top" | "bottom") => {
+      let best: ReturnType<typeof box> | null = null;
+      let bestGap = Infinity;
+      for (const other of others) {
+        for (const otherEdge of ["top", "bottom"] as const) {
+          if (Math.abs(other[otherEdge] - me[edge]) > tolerance) continue;
+          const gap = other.left > me.right ? other.left - me.right : me.left > other.right ? me.left - other.right : 0;
+          if (gap < bestGap) {
+            bestGap = gap;
+            best = other;
+          }
+        }
+      }
+      if (!best) return;
+      const line = document.createElement("div");
+      line.className = "guide horizontal";
+      line.style.top = `${me[edge]}px`;
+      line.style.left = `${Math.min(me.left, best.left) - 6}px`;
+      line.style.width = `${Math.max(me.right, best.right) - Math.min(me.left, best.left) + 12}px`;
+      guideLayer.append(line);
+    };
+    vertical("left");
+    vertical("right");
+    horizontal("top");
+    horizontal("bottom");
+  }
+
+  // ---------------------------------------------------------------- spacing
+  // Regions in a column (same left edge) or a row (same top) usually step by a regular
+  // amount. Dragging near that step snaps onto it, and new regions follow it too.
+  const heightCells = (r: RegionData) => {
+    const el = elements.get(r.id);
+    return el ? Math.max(1, Math.ceil(el.offsetHeight / CELL)) : 2;
+  };
+  const sameColumn = (a: RegionData, b: RegionData) => Math.abs(a.x - b.x) <= 1;
+  const sameRow = (a: RegionData, b: RegionData) => Math.abs(a.y - b.y) <= 1;
+
+  /** Nearest region above / below / left / right of `r` in its column or row. */
+  function neighbour(r: RegionData, direction: "up" | "down" | "left" | "right", from: { x: number; y: number } = r) {
+    let best: RegionData | null = null;
+    for (const other of sheet.regions) {
+      if (other === r) continue;
+      if (direction === "up" || direction === "down") {
+        if (!sameColumn(other, from as RegionData)) continue;
+        const ahead = direction === "up" ? other.y < from.y : other.y > from.y;
+        if (ahead && (!best || Math.abs(other.y - from.y) < Math.abs(best.y - from.y))) best = other;
+      } else {
+        if (!sameRow(other, from as RegionData)) continue;
+        const ahead = direction === "left" ? other.x < from.x : other.x > from.x;
+        if (ahead && (!best || Math.abs(other.x - from.x) < Math.abs(best.x - from.x))) best = other;
+      }
+    }
+    return best;
+  }
+
+  interface Spacing { axis: "y" | "x"; marks: Array<[number, number]>; at: number }
+
+  /** Snap a dragged region onto the rhythm of its neighbours; returns markers to draw. */
+  function snapToSpacing(r: RegionData): Spacing[] {
+    const found: Spacing[] = [];
+    // Vertical: A above, B above A → place r at A + (A − B). Or C below, D below C.
+    const a = neighbour(r, "up");
+    const b = a ? neighbour(r, "up", a) : null;
+    if (a && b) {
+      const pitch = a.y - b.y;
+      if (pitch >= heightCells(a) && Math.abs(r.y - (a.y + pitch)) <= 1) {
+        r.y = a.y + pitch;
+        found.push({ axis: "y", marks: [[b.y, a.y], [a.y, r.y]], at: Math.min(r.x, a.x, b.x) });
+      }
+    }
+    if (!found.length) {
+      const c = neighbour(r, "down");
+      const d = c ? neighbour(r, "down", c) : null;
+      if (c && d) {
+        const pitch = d.y - c.y;
+        if (pitch >= heightCells(r) && Math.abs(c.y - pitch - r.y) <= 1) {
+          r.y = c.y - pitch;
+          found.push({ axis: "y", marks: [[r.y, c.y], [c.y, d.y]], at: Math.min(r.x, c.x, d.x) });
+        }
+      }
+    }
+    // Horizontal: the same along a row, using left edges.
+    const left = neighbour(r, "left");
+    const further = left ? neighbour(r, "left", left) : null;
+    if (left && further) {
+      const pitch = left.x - further.x;
+      if (Math.abs(r.x - (left.x + pitch)) <= 1) {
+        r.x = left.x + pitch;
+        found.push({ axis: "x", marks: [[further.x, left.x], [left.x, r.x]], at: Math.min(r.y, left.y, further.y) });
+      }
+    }
+    return found;
+  }
+
+  function drawSpacing(spacings: Spacing[]) {
+    for (const spacing of spacings) {
+      for (const [from, to] of spacing.marks) {
+        const mark = document.createElement("div");
+        if (spacing.axis === "y") {
+          mark.className = "spacing vertical";
+          mark.style.left = `${spacing.at * CELL - 16}px`;
+          mark.style.top = `${from * CELL - 8}px`;
+          mark.style.height = `${(to - from) * CELL}px`;
+        } else {
+          mark.className = "spacing horizontal";
+          mark.style.top = `${spacing.at * CELL - 30}px`;
+          mark.style.left = `${from * CELL}px`;
+          mark.style.width = `${(to - from) * CELL}px`;
+        }
+        guideLayer.append(mark);
+      }
+    }
   }
 
   function attachDrag(element: HTMLElement, region: RegionData) {
@@ -275,10 +431,14 @@ export function mountNotebook(root: HTMLElement) {
       const move = (moveEvent: PointerEvent) => {
         region.x = Math.max(0, originX + Math.round((moveEvent.clientX - startX) / CELL));
         region.y = Math.max(0, originY + Math.round((moveEvent.clientY - startY) / CELL));
+        const spacing = snapToSpacing(region);
         place(element, region);
+        showGuides(element);
+        drawSpacing(spacing);
       };
       const up = () => {
         element.classList.remove("dragging");
+        guideLayer.replaceChildren();
         grip.removeEventListener("pointermove", move);
         grip.removeEventListener("pointerup", up);
         growPaper();
@@ -614,8 +774,10 @@ export function mountNotebook(root: HTMLElement) {
   // ---------------------------------------------------------------- toolbar
   const insertionPoint = () => {
     if (cross) return cross;
-    const lowest = sheet.regions.reduce((max, region) => Math.max(max, region.y), 0);
-    return { x: 2, y: sheet.regions.length ? lowest + 3 : 2 };
+    if (!sheet.regions.length) return { x: 2, y: 2 };
+    // Below the lowest region, at the same step its column already uses.
+    const lowest = sheet.regions.reduce((low, region) => (region.y + heightCells(region) > low.y + heightCells(low) ? region : low));
+    return { x: lowest.x, y: nextInColumn(lowest) };
   };
   root.querySelector("[data-action=math]")?.addEventListener("click", () => {
     const point = insertionPoint();

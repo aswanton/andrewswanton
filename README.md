@@ -23,7 +23,8 @@ npm run build                # outputs ./dist
 | `f(x) ≔ …` | a function |
 | `d/dx`, `int`, `sum`, `sqrt` | derivative, integral, sum, root |
 | **Plot** button | an X–Y graph: y expression(s) left (commas for more traces), variable and limits below, optional log x |
-| **Schematic** button | a drawing: R, C, L, BJT, MOSFET, op-amp, ground; `R` rotates, `W` wires, dots at T-junctions, hops where wires cross |
+| **Schematic** button | a drawing: R, C, L, diode, NPN, N/P-MOSFET, op-amp, source, VCC, ground; `R` rotates, `W` wires, `Ctrl/⌘ Z` undoes; wires through a part's pins connect (LTspice style); drag or double-click labels to move or edit |
+| Drag a region | dashed guides when edges line up; snaps to the column/row spacing of its neighbours, and new regions follow that spacing |
 
 Names are letter runs with an optional subscript (`M_1`, `I_x`, `θ_1`), so `EI` is one name
 and multiplication is explicit (`E·I`), as in Mathcad. A name that isn't defined and is a unit
