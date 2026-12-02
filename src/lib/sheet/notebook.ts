@@ -18,13 +18,14 @@ import { parseDisplayUnit } from "../calc/units";
 import { exampleSheet } from "./example";
 import { KEYPAD_LAYOUTS } from "./keypad";
 import { drawPlot, PLOT_HEIGHT, PLOT_WIDTH, traceColour } from "./plot-view";
+import { createSchematicEditor, type SchematicData } from "./schematic";
 
 export const CELL = 20;
 const STORAGE_KEY = "notebook:sheet:v1";
 
 export interface RegionData {
   id: string;
-  kind: "math" | "text" | "plot";
+  kind: "math" | "text" | "plot" | "schematic";
   /** Grid cells from the top-left of the paper. */
   x: number;
   y: number;
@@ -32,6 +33,7 @@ export interface RegionData {
   text?: string;
   unit?: string;
   plot?: PlotSpec;
+  schematic?: SchematicData;
 }
 
 export interface SheetData {
@@ -82,7 +84,7 @@ export function mountNotebook(root: HTMLElement) {
   chooser.hidden = true;
   chooser.setAttribute("role", "toolbar");
   chooser.setAttribute("aria-label", "Add a region here");
-  for (const [kind, label] of [["math", "Math"], ["text", "Text"], ["plot", "Plot"]] as const) {
+  for (const [kind, label] of [["math", "Math"], ["text", "Text"], ["plot", "Plot"], ["schematic", "Schematic"]] as const) {
     const button = document.createElement("button");
     button.type = "button";
     button.textContent = label;
@@ -128,7 +130,9 @@ export function mountNotebook(root: HTMLElement) {
   }
 
   function growPaper() {
-    const lowest = sheet.regions.reduce((max, region) => Math.max(max, region.y + (region.kind === "plot" ? 16 : 0)), 0);
+    const extent = (region: RegionData) =>
+      region.kind === "plot" ? 16 : region.kind === "schematic" ? Math.ceil((region.schematic?.height ?? 280) / CELL) + 3 : 0;
+    const lowest = sheet.regions.reduce((max, region) => Math.max(max, region.y + extent(region)), 0);
     canvas.style.height = `${Math.max(60, lowest + 24) * CELL}px`;
   }
 
@@ -435,6 +439,18 @@ export function mountNotebook(root: HTMLElement) {
     return { element, fields: { y: yField, x: xVar, xMin, xMax } };
   }
 
+  function createSchematicElement(region: RegionData) {
+    const element = shell(region);
+    region.schematic ??= { width: 560, height: 280, parts: [], wires: [] };
+    const editor = createSchematicEditor(region.schematic, () => {
+      growPaper();
+      save();
+    });
+    element.append(editor.element);
+    editor.render();
+    return { element, schematic: editor };
+  }
+
   /** MathLive only exposes its options once the field is in the document. */
   function configureField(field: MathfieldElement, latex: string) {
     // Touch: MathLive's keypad opens on focus. Desktop: the physical keyboard is enough.
@@ -447,7 +463,11 @@ export function mountNotebook(root: HTMLElement) {
   }
 
   function mount(region: RegionData) {
-    const created = region.kind === "math" ? createMathElement(region) : region.kind === "plot" ? createPlotElement(region) : createTextElement(region);
+    const created =
+      region.kind === "math" ? createMathElement(region)
+      : region.kind === "plot" ? createPlotElement(region)
+      : region.kind === "schematic" ? createSchematicElement(region)
+      : createTextElement(region);
     canvas.append(created.element);
     elements.set(region.id, created.element);
     if ("field" in created) configureField(created.field, region.latex ?? "");
@@ -457,7 +477,7 @@ export function mountNotebook(root: HTMLElement) {
     return created;
   }
 
-  function addRegion(kind: "math" | "text" | "plot", x: number, y: number, initialKey?: string) {
+  function addRegion(kind: RegionData["kind"], x: number, y: number, initialKey?: string) {
     // Don't stack two regions on the same cell.
     while (regionAt(x, y)) y += 2;
     const region: RegionData = {
@@ -469,6 +489,7 @@ export function mountNotebook(root: HTMLElement) {
       text: kind === "text" ? "" : undefined,
       // A starter plot you can edit straight away.
       plot: kind === "plot" ? { y: "\\sin\\left(x\\right)", x: "x", xMin: "0", xMax: "2\\pi" } : undefined,
+      schematic: kind === "schematic" ? { width: 560, height: 280, parts: [], wires: [] } : undefined,
     };
     sheet.regions.push(region);
     const created = mount(region);
@@ -504,6 +525,9 @@ export function mountNotebook(root: HTMLElement) {
     } else if ("body" in created) {
       if (TOUCH && window.mathVirtualKeyboard.visible) window.mathVirtualKeyboard.hide();
       created.body.focus();
+    } else if ("schematic" in created) {
+      growPaper();
+      created.element.querySelector<SVGSVGElement>("svg")?.focus({ preventScroll: true });
     } else {
       growPaper();
       recalculate();
@@ -604,6 +628,10 @@ export function mountNotebook(root: HTMLElement) {
   root.querySelector("[data-action=plot]")?.addEventListener("click", () => {
     const point = insertionPoint();
     addRegion("plot", point.x, point.y);
+  });
+  root.querySelector("[data-action=schematic]")?.addEventListener("click", () => {
+    const point = insertionPoint();
+    addRegion("schematic", point.x, point.y);
   });
   root.querySelector("[data-action=example]")?.addEventListener("click", () => {
     if (sheet.regions.length && !confirm("Replace this sheet with the worked example?")) return;

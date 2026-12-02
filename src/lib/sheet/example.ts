@@ -1,4 +1,24 @@
-import type { SheetData } from "./notebook";
+import type { RegionData, SheetData } from "./notebook";
+import type { SchematicData } from "./schematic";
+
+/** The RC low-pass driving an op-amp voltage follower. */
+const rcBuffer = (): SchematicData => ({
+  width: 520,
+  height: 200,
+  parts: [
+    { id: "r1", type: "R", x: 140, y: 100, rot: 0, label: "R1", value: "10 kΩ" },
+    { id: "c1", type: "C", x: 220, y: 130, rot: 1, label: "C1", value: "100 nF" },
+    { id: "g1", type: "GND", x: 220, y: 180, rot: 0, label: "", value: "" },
+    { id: "u1", type: "OPAMP", x: 340, y: 80, rot: 0, label: "U1", value: "" },
+  ],
+  wires: [
+    { id: "w0", points: [{ x: 50, y: 100 }, { x: 110, y: 100 }] },
+    { id: "w1", points: [{ x: 170, y: 100 }, { x: 300, y: 100 }] },
+    { id: "w2", points: [{ x: 220, y: 160 }, { x: 220, y: 180 }] },
+    { id: "w3", points: [{ x: 390, y: 80 }, { x: 470, y: 80 }] },
+    { id: "w4", points: [{ x: 420, y: 80 }, { x: 420, y: 30 }, { x: 280, y: 30 }, { x: 280, y: 60 }, { x: 300, y: 60 }] },
+  ],
+});
 
 /**
  * A worked electronics example: sizing an LED's current-limiting resistor, an RC low-pass
@@ -10,7 +30,8 @@ export function exampleSheet(): SheetData {
   const text = (x: number, y: number, value: string) => ({ id: `ex${id++}`, kind: "text" as const, x, y, text: value });
   const plot = (x: number, y: number, spec: { y: string; x: string; xMin: string; xMax: string; logX?: boolean }) =>
     ({ id: `ex${id++}`, kind: "plot" as const, x, y, plot: spec });
-  return {
+  const schematic = (x: number, y: number, data: SchematicData) => ({ id: `ex${id++}`, kind: "schematic" as const, x, y, schematic: data });
+  const sheet: SheetData = {
     version: 1,
     title: {
       project: "Status LED and input filter",
@@ -57,4 +78,9 @@ export function exampleSheet(): SheetData {
       text(2, 87, "The resistor burns as much energy as the capacitor stores, whatever R₁ is."),
     ],
   };
+  // Make room under the section 2 heading for the circuit.
+  const shift = 13;
+  for (const region of sheet.regions as RegionData[]) if (region.y >= 20) region.y += shift;
+  sheet.regions.push(schematic(2, 20, rcBuffer()));
+  return sheet;
 }

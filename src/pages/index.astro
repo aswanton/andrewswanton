@@ -114,6 +114,7 @@ const demo = [
         <button type="button" data-action="math" title="New math region (or click the paper and type)">Math region</button>
         <button type="button" data-action="text" title='New text region (or click the paper and type ")'>Text region</button>
         <button type="button" data-action="plot" title="New X–Y plot">Plot</button>
+        <button type="button" data-action="schematic" title="New schematic drawing">Schematic</button>
         <button type="button" data-action="example">Worked example</button>
         <button type="button" data-action="clear">Clear</button>
         <button type="button" data-action="print">Print</button>
@@ -135,6 +136,7 @@ const demo = [
                 <tr><th>int, sum, sqrt</th><td>integral, sum, root</td></tr>
                 <tr><th>theta, pi</th><td>Greek letters</td></tr>
                 <tr><th>Plot</th><td>y expression(s) on the left (commas for more traces), the variable and its limits below</td></tr>
+                <tr><th>Schematic</th><td>pick a part and click to place; <kbd>R</kbd> rotates, <kbd>W</kbd> draws wires (click to bend, finish on a pin or wire), <kbd>/</kbd> flips the bend, <kbd>Del</kbd> deletes, double-click a part to edit its value</td></tr>
               </tbody>
             </table>
             <p>Units are just names after a number: <span class="m">12 kN</span>, <span class="m">200 GPa</span>, <span class="m">8·10⁶ mm⁴</span>. Results come out in the simplest unit; click a result's unit to show it in another.</p>
@@ -615,6 +617,57 @@ const demo = [
     font-size: 17px;
   }
   .chooser button:active { background: rgba(58, 120, 168, 0.15); }
+
+  /* ---------- Schematics ---------- */
+  .region.schematic { align-items: flex-start; padding: 4px; margin-top: 0; width: max-content; }
+  .schematic { position: relative; display: flex; flex-direction: column; gap: 4px; }
+  .schematic-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 3px;
+    opacity: 0.35;
+    transition: opacity 0.15s;
+  }
+  .region.schematic:hover .schematic-bar,
+  .region.schematic:focus-within .schematic-bar { opacity: 1; }
+  .schematic-bar button {
+    padding: 1px 8px;
+    border: 1px solid rgba(58, 120, 168, 0.45);
+    border-radius: 2px;
+    background: var(--paper);
+    color: var(--paper-ink);
+    font-size: 14px;
+    cursor: pointer;
+  }
+  .schematic-bar button:hover { background: rgba(58, 120, 168, 0.12); }
+  .schematic-bar button[aria-pressed="true"] { background: var(--pencil); border-color: var(--pencil); color: var(--paper); }
+  .schematic-svg {
+    display: block;
+    border: 1px dashed rgba(58, 120, 168, 0.35);
+    background: transparent;
+    outline: none;
+    touch-action: none;
+    font-family: var(--serif);
+  }
+  .schematic-svg:focus-visible { border-color: var(--pencil); }
+  .schematic-resize {
+    position: absolute;
+    right: -4px;
+    bottom: -4px;
+    width: 12px;
+    height: 12px;
+    border-right: 2px solid var(--pencil);
+    border-bottom: 2px solid var(--pencil);
+    cursor: nwse-resize;
+    opacity: 0;
+    touch-action: none;
+  }
+  .region.schematic:hover .schematic-resize,
+  .region.schematic:focus-within .schematic-resize { opacity: 0.8; }
+  @media print {
+    .schematic-bar, .schematic-resize { display: none !important; }
+    .schematic-svg { border-color: transparent; }
+  }
 
   /* ---------- Plots ---------- */
   .region.plot { align-items: flex-start; padding: 6px 8px; margin-top: 0; }
