@@ -19,6 +19,8 @@ interface Named {
   symbol: string;
   dims: Dims;
   preference: number;
+  /** Only when it is the whole unit: 20 Hz, but never Hz·m for a speed or 1/Hz for a time. */
+  alone?: boolean;
 }
 
 const d = (mass: number, length: number, time: number, current = 0, temperature = 0): Dims =>
@@ -27,11 +29,11 @@ const d = (mass: number, length: number, time: number, current = 0, temperature 
 const NAMED: Named[] = [
   { symbol: "N", dims: d(1, 1, -2), preference: 0 },
   { symbol: "Pa", dims: d(1, -1, -2), preference: 0.05 },
-  // N·m beats J: in an engineering notebook this is almost always a moment or torque.
-  // Override the display unit to see energy in J or kWh.
-  { symbol: "J", dims: d(1, 2, -2), preference: 1.5 },
+  // Energy reads as J (W·h → MJ). For a torque or moment, set the display unit to N*m.
+  { symbol: "J", dims: d(1, 2, -2), preference: 0.15 },
   { symbol: "W", dims: d(1, 2, -3), preference: 0.1 },
-  { symbol: "Hz", dims: d(0, 0, -1), preference: 0.4 },
+  // Anything per second reads as a frequency (Hz) rather than 1/s.
+  { symbol: "Hz", dims: d(0, 0, -1), preference: -0.1, alone: true },
   { symbol: "C", dims: d(0, 0, 1, 1), preference: 0.1 },
   { symbol: "V", dims: d(1, 2, -3, -1), preference: 0.1 },
   { symbol: "Ω", dims: d(1, 2, -3, -2), preference: 0.1 },
@@ -67,19 +69,25 @@ export function simplestTerms(dims: Dims): UnitTerm[] {
   let best: { terms: UnitTerm[]; score: number } | null = null;
   const candidates: Array<Named | null> = [null, ...NAMED];
   for (const named of candidates) {
-    for (const exponent of named ? [1, -1] : [0]) {
+    for (const exponent of named ? (named.alone ? [1] : [1, -1]) : [0]) {
       const residual = dims.slice(0, SIGNIFICANT_DIMS).map((value, index) => value - (named ? named.dims[index] * exponent : 0));
+      if (named?.alone && residual.some((value) => Math.abs(value) > 1e-9)) continue;
+      // Angular rates stay rad/s rather than becoming Hz.
+      if (named?.alone && Math.abs(dims[7]) > 1e-9) continue;
       const terms: UnitTerm[] = [];
       if (named) terms.push({ symbol: named.symbol, exponent });
       residual.forEach((value, index) => {
         if (Math.abs(value) > 1e-9) terms.push({ symbol: BASE[index], exponent: Math.round(value * 1000) / 1000 });
       });
       const exponentSum = terms.reduce((sum, term) => sum + Math.abs(term.exponent), 0);
-      const score = terms.length + exponentSum * 0.1 + (named ? named.preference : 0);
+      // Dividing a named unit by kilograms (N/kg for an acceleration) reads badly.
+      const awkward = named && residual[0] < -1e-9 ? 0.25 : 0;
+      const score = terms.length + exponentSum * 0.1 + (named ? named.preference : 0) + awkward;
       if (!best || score < best.score - 1e-9) best = { terms, score };
     }
   }
   const terms = best?.terms ?? [];
+  if (Math.abs(dims[7]) > 1e-9 && terms.length > 0) terms.push({ symbol: "rad", exponent: dims[7] });
   // Positive powers first, named unit leading.
   return terms.sort((a, b) => (b.exponent > 0 ? 1 : 0) - (a.exponent > 0 ? 1 : 0));
 }

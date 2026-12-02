@@ -3,10 +3,12 @@ import { convertLatexToMarkup } from "mathlive";
 import Base from "../layouts/Base.astro";
 
 // A taste of the notebook on the cover, typeset at build time.
+// An LED's current-limiting resistor: (5 V − 2 V) / 20 mA = 150 Ω.
 const demo = [
-  "F\\coloneq10\\,\\mathrm{kN}",
-  "A\\coloneq40\\,\\mathrm{mm}\\cdot100\\,\\mathrm{mm}",
-  "\\frac{F}{A}=2.5\\,\\mathrm{MPa}",
+  "V_{s}\\coloneq5\\,\\mathrm{V}",
+  "V_{f}\\coloneq2\\,\\mathrm{V}",
+  "I_{f}\\coloneq20\\,\\mathrm{mA}",
+  "R\\coloneq\\frac{V_{s}-V_{f}}{I_{f}}=150\\,\\Omega",
 ].map((latex) => convertLatexToMarkup(latex));
 ---
 
@@ -27,38 +29,91 @@ const demo = [
       <div class="cover-page">
         <div class="area">
           <span class="area-tab" aria-hidden="true">Area</span>
-          <h1 id="cover-title">Andrew Swanton</h1>
-          <p class="subtitle">Engineering notebook</p>
+          <h1 id="cover-title" data-type>Andrew Swanton</h1>
+          <p class="subtitle" data-type>Engineering notebook</p>
+          <p class="experiment" data-type>Experiment 001</p>
         </div>
 
         <div class="intro">
-          <p class="text-region">
-            I'm an engineer, and this is my notebook: a sheet of graph paper that does the
-            arithmetic. Write the maths the way it looks on paper, with fractions, powers,
-            subscripts and Greek letters.
-          </p>
-          <p class="text-region">
-            Units come along for the ride. Add a force to a length and it stops you; divide a
-            force by an area and it hands back pascals, in the simplest unit it can find.
-          </p>
-          <div class="demo" aria-label="Example: F equals 10 kilonewtons, A equals 40 by 100 millimetres, F over A equals 2.5 megapascals">
+          <div class="demo" aria-label="Example: LED resistor. Supply 5 volts, LED forward voltage 2 volts, current 20 milliamps, so R equals 5 minus 2 volts over 20 milliamps, 150 ohms">
             {demo.map((markup) => <span class="demo-region" set:html={markup} />)}
           </div>
-          <p class="text-region">
-            Scroll down to the sheet, click anywhere on the paper and start typing. Your work
-            stays in this browser.
-          </p>
         </div>
 
-        <a class="start" href="#sheet">Start a calculation <span aria-hidden="true">↓</span></a>
+        <a class="start" href="#sheet"><span data-type>Start a calculation</span> <span aria-hidden="true">↓</span></a>
       </div>
     </section>
+
+    <script is:inline>
+      // Type the cover out as if someone were writing it, with Mathcad's red caret.
+      // Runs inline (before the big notebook bundle) so the text never flashes in first.
+      // Untyped text stays in place but invisible, so nothing shifts while it types,
+      // and a hidden copy gives screen readers the whole sentence at once.
+      (() => {
+        if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+        const items = [...document.querySelectorAll("[data-type]")];
+        const regions = [...document.querySelectorAll(".demo-region")];
+        const arrow = document.querySelector(".start > span[aria-hidden]");
+        const caret = document.createElement("span");
+        caret.className = "type-caret";
+        caret.setAttribute("aria-hidden", "true");
+
+        const prepared = items.map((element) => {
+          const text = element.textContent;
+          element.textContent = "";
+          const spoken = document.createElement("span");
+          spoken.className = "visually-hidden";
+          spoken.textContent = text;
+          const shown = document.createElement("span");
+          shown.setAttribute("aria-hidden", "true");
+          const typed = document.createElement("span");
+          const rest = document.createElement("span");
+          rest.className = "type-rest";
+          rest.textContent = text;
+          shown.append(typed, rest);
+          element.append(spoken, shown);
+          return { element, text, typed, rest, shown };
+        });
+        regions.forEach((region) => region.classList.add("type-hidden"));
+        arrow?.classList.add("type-hidden");
+
+        const pauses = [520, 380, 600, 0];
+        const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+        async function run() {
+          await wait(350);
+          for (let index = 0; index < prepared.length; index++) {
+            const item = prepared[index];
+            item.shown.insertBefore(caret, item.rest);
+            for (let char = 1; char <= item.text.length; char++) {
+              item.typed.textContent = item.text.slice(0, char);
+              item.rest.textContent = item.text.slice(char);
+              const typedChar = item.text[char - 1];
+              // Uneven, human rhythm: quicker mid-word, a beat after spaces and commas.
+              await wait(typedChar === " " ? 70 + Math.random() * 60 : typedChar === "," ? 220 : 34 + Math.random() * 46);
+            }
+            // After the intro line, enter the example maths one region at a time.
+            if (item.element.classList.contains("experiment")) {
+              for (const region of regions) {
+                await wait(260);
+                region.classList.remove("type-hidden");
+                region.classList.add("type-reveal");
+              }
+            }
+            await wait(pauses[index] ?? 300);
+          }
+          arrow?.classList.remove("type-hidden");
+        }
+        run();
+      })();
+    </script>
 
     <header class="toolbar" id="sheet">
       <span class="toolbar-title">Calculation sheet</span>
       <nav class="tools" aria-label="Sheet">
         <button type="button" data-action="math" title="New math region (or click the paper and type)">Math region</button>
         <button type="button" data-action="text" title='New text region (or click the paper and type ")'>Text region</button>
+        <button type="button" data-action="plot" title="New X–Y plot">Plot</button>
         <button type="button" data-action="example">Worked example</button>
         <button type="button" data-action="clear">Clear</button>
         <button type="button" data-action="print">Print</button>
@@ -79,6 +134,7 @@ const demo = [
                 <tr><th>d/dx</th><td>derivative, e.g. <span class="m">d²/dx² y(x)</span></td></tr>
                 <tr><th>int, sum, sqrt</th><td>integral, sum, root</td></tr>
                 <tr><th>theta, pi</th><td>Greek letters</td></tr>
+                <tr><th>Plot</th><td>y expression(s) on the left (commas for more traces), the variable and its limits below</td></tr>
               </tbody>
             </table>
             <p>Units are just names after a number: <span class="m">12 kN</span>, <span class="m">200 GPa</span>, <span class="m">8·10⁶ mm⁴</span>. Results come out in the simplest unit; click a result's unit to show it in another.</p>
@@ -181,6 +237,14 @@ const demo = [
     color: var(--pencil);
   }
 
+  .experiment {
+    margin: 14px 0 0;
+    font-size: 17px;
+    font-variant: small-caps;
+    letter-spacing: 0.06em;
+    color: var(--red);
+  }
+
   .intro {
     display: grid;
     gap: 22px;
@@ -204,6 +268,21 @@ const demo = [
     font-size: 22px;
   }
   .demo-region { padding: 2px 6px; border: 1px dashed rgba(58, 120, 168, 0.45); }
+
+  /* Typewriter */
+  .type-rest { visibility: hidden; }
+  .type-caret {
+    display: inline-block;
+    width: 2px;
+    height: 0.95em;
+    margin: 0 1px -0.1em;
+    background: var(--red);
+    animation: caret-blink 1s steps(1) infinite;
+  }
+  @keyframes caret-blink { 50% { opacity: 0; } }
+  .type-hidden { visibility: hidden; }
+  .type-reveal { animation: enter-region 0.45s steps(8, end) both; }
+  @keyframes enter-region { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
   .start {
     display: inline-flex;
     gap: 10px;
@@ -501,6 +580,41 @@ const demo = [
     white-space: pre;
     outline: none;
   }
+
+  /* ---------- Plots ---------- */
+  .region.plot { align-items: flex-start; padding: 6px 8px; margin-top: 0; }
+  .plot-grid {
+    display: grid;
+    grid-template-columns: auto auto;
+    grid-template-areas: "y svg" ". x";
+    align-items: center;
+    column-gap: 6px;
+  }
+  .plot-y { grid-area: y; display: flex; justify-content: flex-end; max-width: 200px; }
+  .plot-svg { grid-area: svg; display: block; overflow: visible; }
+  .plot-x {
+    grid-area: x;
+    display: grid;
+    grid-template-columns: 1fr auto 1fr auto;
+    align-items: baseline;
+    gap: 8px;
+    padding: 0 16px 0 56px;
+  }
+  .plot-x math-field:first-child { justify-self: start; }
+  .plot-x math-field:nth-child(3) { justify-self: end; }
+  .region.plot math-field { font-size: 17px; min-width: 16px; }
+  .region.plot .plot-y math-field { font-size: 18px; }
+  .plot-log {
+    padding: 0 6px;
+    border: 1px solid rgba(58, 120, 168, 0.45);
+    border-radius: 2px;
+    background: transparent;
+    color: var(--pencil);
+    font-size: 13px;
+    font-style: italic;
+    cursor: pointer;
+  }
+  .plot-log[aria-pressed="true"] { background: var(--pencil); color: var(--paper); }
 
   .unit-editor {
     position: absolute;

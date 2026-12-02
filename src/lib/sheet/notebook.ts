@@ -7,26 +7,30 @@
 //     ^ a power, _ a subscript, * a multiplication dot.
 //   - Enter or Esc leaves the region; the crosshair drops below it.
 //   - Results are recomputed live, top to bottom. Click a result's unit to change it.
+//   - Plot regions: y expression(s) on the left, the swept variable and its limits below.
 
 import { convertLatexToMarkup, MathfieldElement } from "mathlive";
 import "mathlive/fonts.css";
 import "mathlive/static.css";
+import type { PlotSpec } from "../calc/plot";
 import { evaluateSheet, type RegionOutcome } from "../calc/sheet";
 import { parseDisplayUnit } from "../calc/units";
 import { exampleSheet } from "./example";
+import { drawPlot, PLOT_HEIGHT, PLOT_WIDTH, traceColour } from "./plot-view";
 
 export const CELL = 20;
 const STORAGE_KEY = "notebook:sheet:v1";
 
 export interface RegionData {
   id: string;
-  kind: "math" | "text";
+  kind: "math" | "text" | "plot";
   /** Grid cells from the top-left of the paper. */
   x: number;
   y: number;
   latex?: string;
   text?: string;
   unit?: string;
+  plot?: PlotSpec;
 }
 
 export interface SheetData {
@@ -94,7 +98,7 @@ export function mountNotebook(root: HTMLElement) {
   }
 
   function growPaper() {
-    const lowest = sheet.regions.reduce((max, region) => Math.max(max, region.y), 0);
+    const lowest = sheet.regions.reduce((max, region) => Math.max(max, region.y + (region.kind === "plot" ? 16 : 0)), 0);
     canvas.style.height = `${Math.max(60, lowest + 24) * CELL}px`;
   }
 
@@ -122,13 +126,14 @@ export function mountNotebook(root: HTMLElement) {
     pending = requestAnimationFrame(() => {
       const outcomes = evaluateSheet(
         sheet.regions
-          .filter((region) => region.kind === "math")
-          .map((region) => ({ id: region.id, x: region.x, y: region.y, latex: region.latex ?? "", unit: region.unit })),
+          .filter((region) => region.kind === "math" || region.kind === "plot")
+          .map((region) => ({ id: region.id, x: region.x, y: region.y, latex: region.latex ?? "", unit: region.unit, plot: region.kind === "plot" ? region.plot : undefined })),
       );
       for (const region of sheet.regions) {
-        if (region.kind !== "math") continue;
         const element = elements.get(region.id);
-        if (element) render(element, region, outcomes.get(region.id));
+        if (!element) continue;
+        if (region.kind === "math") render(element, region, outcomes.get(region.id));
+        else if (region.kind === "plot") renderPlot(element, outcomes.get(region.id));
       }
     });
   }
@@ -159,6 +164,18 @@ export function mountNotebook(root: HTMLElement) {
         result.append(unit);
       }
     }
+  }
+
+  function renderPlot(element: HTMLElement, outcome: RegionOutcome | undefined) {
+    const svg = element.querySelector<SVGSVGElement>("svg")!;
+    const error = element.querySelector<HTMLElement>("[data-error]")!;
+    element.classList.toggle("has-error", Boolean(outcome?.error));
+    error.textContent = outcome?.error ?? "";
+    if (outcome?.plot) drawPlot(svg, outcome.plot);
+    else svg.replaceChildren();
+    // Colour each trace's expression like Mathcad's legend-in-the-axis.
+    const yField = element.querySelector<HTMLElement>("[data-part=y]");
+    if (yField) yField.style.color = outcome?.plot?.series.length === 1 ? traceColour(0) : "";
   }
 
   function editUnit(element: HTMLElement, region: RegionData, current: string) {
@@ -328,6 +345,66 @@ export function mountNotebook(root: HTMLElement) {
     return { element, body };
   }
 
+  function createPlotElement(region: RegionData) {
+    const element = shell(region);
+    region.plot ??= { y: "", x: "x", xMin: "0", xMax: "1" };
+    const spec = region.plot;
+    const grid = document.createElement("div");
+    grid.className = "plot-grid";
+    const makeField = (part: "y" | "x" | "xMin" | "xMax", label: string) => {
+      const field = new MathfieldElement();
+      field.setAttribute("math-virtual-keyboard-policy", "manual");
+      field.setAttribute("aria-label", label);
+      field.dataset.part = part;
+      field.addEventListener("input", () => {
+        spec[part] = field.getValue("latex");
+        save();
+        recalculate();
+      });
+      field.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === "Escape") {
+          event.preventDefault();
+          field.blur();
+        }
+      }, { capture: true });
+      return field;
+    };
+    const yField = makeField("y", "Plot: y expression(s), separated by commas");
+    const yCell = document.createElement("div");
+    yCell.className = "plot-y";
+    yCell.append(yField);
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.classList.add("plot-svg");
+    svg.setAttribute("width", String(PLOT_WIDTH));
+    svg.setAttribute("height", String(PLOT_HEIGHT));
+    svg.setAttribute("role", "img");
+    svg.setAttribute("aria-label", "X–Y plot");
+    const xRow = document.createElement("div");
+    xRow.className = "plot-x";
+    const xMin = makeField("xMin", "Plot: lower x limit");
+    const xVar = makeField("x", "Plot: x-axis variable");
+    const xMax = makeField("xMax", "Plot: upper x limit");
+    const log = document.createElement("button");
+    log.type = "button";
+    log.className = "plot-log";
+    log.textContent = "log x";
+    log.setAttribute("aria-pressed", String(Boolean(spec.logX)));
+    log.addEventListener("click", () => {
+      spec.logX = !spec.logX;
+      log.setAttribute("aria-pressed", String(spec.logX));
+      save();
+      recalculate();
+    });
+    xRow.append(xMin, xVar, xMax, log);
+    grid.append(yCell, svg, xRow);
+    const error = document.createElement("div");
+    error.className = "error";
+    error.dataset.error = "";
+    error.setAttribute("role", "status");
+    element.append(grid, error);
+    return { element, fields: { y: yField, x: xVar, xMin, xMax } };
+  }
+
   /** MathLive only exposes its options once the field is in the document. */
   function configureField(field: MathfieldElement, latex: string) {
     field.smartFence = true;
@@ -337,17 +414,29 @@ export function mountNotebook(root: HTMLElement) {
   }
 
   function mount(region: RegionData) {
-    const created = region.kind === "math" ? createMathElement(region) : createTextElement(region);
+    const created = region.kind === "math" ? createMathElement(region) : region.kind === "plot" ? createPlotElement(region) : createTextElement(region);
     canvas.append(created.element);
     elements.set(region.id, created.element);
     if ("field" in created) configureField(created.field, region.latex ?? "");
+    if ("fields" in created && region.plot) {
+      for (const [part, field] of Object.entries(created.fields)) configureField(field, region.plot[part as keyof typeof created.fields]);
+    }
     return created;
   }
 
-  function addRegion(kind: "math" | "text", x: number, y: number, initialKey?: string) {
+  function addRegion(kind: "math" | "text" | "plot", x: number, y: number, initialKey?: string) {
     // Don't stack two regions on the same cell.
     while (regionAt(x, y)) y += 2;
-    const region: RegionData = { id: newId(), kind, x, y, latex: kind === "math" ? "" : undefined, text: kind === "text" ? "" : undefined };
+    const region: RegionData = {
+      id: newId(),
+      kind,
+      x,
+      y,
+      latex: kind === "math" ? "" : undefined,
+      text: kind === "text" ? "" : undefined,
+      // A starter plot you can edit straight away.
+      plot: kind === "plot" ? { y: "\\sin\\left(x\\right)", x: "x", xMin: "0", xMax: "2\\pi" } : undefined,
+    };
     sheet.regions.push(region);
     const created = mount(region);
     hideCrosshair();
@@ -366,8 +455,12 @@ export function mountNotebook(root: HTMLElement) {
       }, 1500);
       field.focus();
       if (initialKey) field.executeCommand(["typedText", initialKey, { simulateKeystroke: true }]);
-    } else {
+    } else if ("body" in created) {
       created.body.focus();
+    } else {
+      growPaper();
+      recalculate();
+      created.fields.y.focus();
     }
   }
 
@@ -443,6 +536,10 @@ export function mountNotebook(root: HTMLElement) {
   root.querySelector("[data-action=text]")?.addEventListener("click", () => {
     const point = insertionPoint();
     addRegion("text", point.x, point.y);
+  });
+  root.querySelector("[data-action=plot]")?.addEventListener("click", () => {
+    const point = insertionPoint();
+    addRegion("plot", point.x, point.y);
   });
   root.querySelector("[data-action=example]")?.addEventListener("click", () => {
     if (sheet.regions.length && !confirm("Replace this sheet with the worked example?")) return;

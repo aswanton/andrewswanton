@@ -97,14 +97,13 @@ function normalise(value: unknown): Value {
   if (typeof value === "number") return value;
   if (math.isUnit(value)) {
     const unit = value as Unit;
-    // Collapse units that cancel completely (m/mm → 1000).
-    const parts = (unit as unknown as { units: unknown[] }).units;
+    // Collapse units that cancel completely (m/mm → 1000), but keep angles (rad, deg) so
+    // that rad/s stays an angular rate. Functions like sin() accept angles directly.
+    const parts = (unit as unknown as { units: Array<{ unit: { base: { dimensions: number[] } }; power: number }> }).units;
     if (parts.length === 0) return (unit as unknown as { value: number }).value ?? 1;
-    try {
-      return toNumber(unit, "");
-    } catch {
-      return unit;
-    }
+    const dims = parts.reduce((total, part) => total.map((d, i) => d + part.unit.base.dimensions[i] * part.power), new Array(9).fill(0));
+    if (dims.every((d: number) => Math.abs(d) < 1e-9)) return (unit as unknown as { value: number }).value ?? 1;
+    return unit;
   }
   if (math.isComplex(value)) throw new EvalError("The result is complex (e.g. the square root of a negative number)");
   throw new EvalError("That result isn't a number");
@@ -213,14 +212,14 @@ const GL_NODES = [-0.906179845938664, -0.538469310105683, 0, 0.538469310105683, 
 const GL_WEIGHTS = [0.236926885056189, 0.478628670499366, 0.568888888888889, 0.478628670499366, 0.236926885056189];
 
 /** A unit-carrying step of size `si` in the same units as `like`. */
-function stepLike(like: Value, si: number): Value {
+export function stepLike(like: Value, si: number): Value {
   if (typeof like === "number") return si;
   const step = (like as Unit).clone();
   (step as unknown as { value: number }).value = si;
   return step;
 }
 
-function siMagnitude(value: Value) {
+export function siMagnitude(value: Value) {
   return typeof value === "number" ? value : ((value as unknown as { value: number | null }).value ?? 0);
 }
 

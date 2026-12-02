@@ -22,6 +22,7 @@ npm run build                # outputs ./dist
 | `"` on empty paper | a text region |
 | `f(x) ≔ …` | a function |
 | `d/dx`, `int`, `sum`, `sqrt` | derivative, integral, sum, root |
+| **Plot** button | an X–Y graph: y expression(s) left (commas for more traces), variable and limits below, optional log x |
 
 Names are letter runs with an optional subscript (`M_1`, `I_x`, `θ_1`), so `EI` is one name
 and multiplication is explicit (`E·I`), as in Mathcad. A name that isn't defined and is a unit
@@ -36,8 +37,10 @@ another (`kN*m`, `mm^4`, `kWh`).
 | `src/lib/calc/evaluate.ts` | Evaluates with units via mathjs; numeric derivatives and Gauss–Legendre integrals |
 | `src/lib/calc/units.ts` | Picks the simplest unit (fewest named/base units) and an engineering prefix |
 | `src/lib/calc/sheet.ts` | Runs regions top to bottom, left to right |
+| `src/lib/calc/plot.ts` | Samples plot traces with units and picks axis units |
+| `src/lib/sheet/plot-view.ts` | Draws plots as SVG (linear or log x) |
 | `src/lib/sheet/notebook.ts` | The graph-paper sheet: regions, crosshair, dragging, saving to localStorage |
-| `src/lib/sheet/example.ts` | The worked beam example |
+| `src/lib/sheet/example.ts` | The worked electronics example (LED resistor, RC filter, charging curve) |
 
 Math editing is [MathLive](https://cortexjs.io/mathlive/) (MIT); arithmetic and units are
 [mathjs](https://mathjs.org) (Apache 2.0).

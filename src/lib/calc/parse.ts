@@ -319,7 +319,9 @@ class Parser {
     if (!base) return null;
     if (this.isSym("_")) {
       this.i++;
+      // R_{\mathrm{LED}} → "R_LED": keep the letters, drop the formatting.
       const sub = this.takeGroup()
+        .filter((t) => !(t.t === "cmd" && ["mathrm", "text", "mathit", "mathbf", "operatorname"].includes(t.v)) && !(t.t === "sym" && (t.v === "{" || t.v === "}")))
         .map((t) => (t.t === "cmd" ? GREEK[t.v] ?? t.v : t.v))
         .join("");
       base += `_${sub}`;

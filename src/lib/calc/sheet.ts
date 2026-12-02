@@ -3,6 +3,7 @@
 
 import { EvalError, runStatement, type Scope } from "./evaluate";
 import { ParseError, parseStatement } from "./parse";
+import { runPlot, type PlotResult, type PlotSpec } from "./plot";
 import { formatValue, type Formatted } from "./units";
 
 export interface MathRegionInput {
@@ -12,6 +13,8 @@ export interface MathRegionInput {
   latex: string;
   /** Display unit override for the result, mathjs syntax (e.g. "kN*m"). */
   unit?: string;
+  /** Present for X–Y plot regions instead of latex. */
+  plot?: PlotSpec;
 }
 
 export interface RegionOutcome {
@@ -19,6 +22,7 @@ export interface RegionOutcome {
   result?: Formatted;
   error?: string;
   defines?: string;
+  plot?: PlotResult;
 }
 
 export function evaluateSheet(regions: MathRegionInput[]): Map<string, RegionOutcome> {
@@ -28,6 +32,14 @@ export function evaluateSheet(regions: MathRegionInput[]): Map<string, RegionOut
   for (const region of ordered) {
     const outcome: RegionOutcome = { id: region.id };
     outcomes.set(region.id, outcome);
+    if (region.plot) {
+      try {
+        outcome.plot = runPlot(region.plot, scope);
+      } catch (error) {
+        outcome.error = error instanceof Error ? error.message : String(error);
+      }
+      continue;
+    }
     if (!region.latex.trim()) continue;
     try {
       const statement = parseStatement(region.latex);
