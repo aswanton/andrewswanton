@@ -1,10 +1,15 @@
 # andrewswanton.com — engineering notebook (experiment)
 
-The home page (`/`) is the notebook's cover, listing experiments. Experiment 001
-(`/experiment-001/`) is a Mathcad-style calculation pad in the browser. Click anywhere on the
-graph paper and type maths the way it looks on paper; units are carried through every
-operation and results come out in the simplest unit. Astro, fully static, hosted on
-Cloudflare (free tier).
+The home page (`/`) is the notebook's cover, listing experiments. Astro, fully static, hosted
+on Cloudflare (free tier).
+
+- Experiment 001 (`/experiment-001/`) is a Mathcad-style calculation pad in the browser. Click
+  anywhere on the graph paper and type maths the way it looks on paper; units are carried
+  through every operation and results come out in the simplest unit.
+- Experiment 002 (`/experiment-002/?seed=…`) is an endless procedurally generated 3D world
+  (three.js): ocean, beaches, rivers and ponds, ten biomes with their own plants and wildlife,
+  a day/night cycle and changing weather. Arrow keys walk and turn, Shift travels fast, F flies,
+  M toggles the map, drag to look. The seed in the URL fixes the land.
 
 ## Run it
 
@@ -49,10 +54,19 @@ another (`kN*m`, `mm^4`, `kWh`).
 | `src/lib/sheet/plot-view.ts` | Draws plots as SVG (linear or log x) |
 | `src/lib/sheet/schematic.ts` | Schematic editor: symbols, placing, rotating, wiring, junction dots, wire hops, alignment guides |
 | `src/lib/sheet/notebook.ts` | The graph-paper sheet: regions, crosshair, dragging, saving to localStorage |
+| `src/pages/experiment-002.astro` | The 3D world page: toolbar, HUD, minimap, touch pad |
+| `src/lib/world/terrain.ts`, `noise.ts` | Seeded height and climate: continents, hills, ridged mountains, dunes, river valleys, ponds; biome weights |
+| `src/lib/world/generate.ts`, `chunk-worker.ts` | Web workers build 128 m terrain chunks (4 levels of detail, skirts), water surfaces, plant placement, grass and the minimap |
+| `src/lib/world/flora.ts`, `species.ts` | Procedural trees (leaf-card crowns, textures painted on a canvas), shrubs, rocks, reeds, grass; wind sway shader; what grows where |
+| `src/lib/world/fauna.ts` | Wildlife by biome: herds that graze and flee, birds, fish, ducks, herons, dolphins, whales, insects |
+| `src/lib/world/atmosphere.ts` | Physical sky, sun and moon, stars, weather states (clouds, fog, rain, snow, storms), sky lighting and fog colour |
+| `src/lib/world/materials.ts` | Terrain shading (detail, wet ground, snow) and water (flow maps, waves, foam, fresnel) |
+| `src/lib/world/world.ts` | Chunk streaming, player movement, HUD, render loop |
 | `src/lib/sheet/example.ts` | The worked electronics example (op-amp low-pass filter: H(s) with complex numbers, Bode plot, step response by inverse Laplace) |
 
 Math editing is [MathLive](https://cortexjs.io/mathlive/) (MIT); arithmetic and units are
-[mathjs](https://mathjs.org) (Apache 2.0).
+[mathjs](https://mathjs.org) (Apache 2.0). 3D is [three.js](https://threejs.org) (MIT); the world
+uses no downloaded models or textures.
 
 ## Cloudflare
 

@@ -1,0 +1,755 @@
+// Experiment 002: an endless procedurally generated world. Streams terrain chunks from
+// workers around the viewer, with plants, water, wildlife, sky and weather.
+import * as THREE from "three";
+import { createAtmosphere, type WeatherName } from "./atmosphere";
+import { createFauna } from "./fauna";
+import { createFlora, createWindUniforms } from "./flora";
+import { chunkIndices, type ChunkResult } from "./generate";
+import { createSurfaceUniforms, createTerrainMaterial, createWaterMaterial } from "./materials";
+import { CHUNK_SIZE, GRASS_CELL, INSTANCE_STRIDE, PLANTS } from "./species";
+import { Biome, BIOME_NAMES, createTerrain, newSample, WaterKind } from "./terrain";
+
+export interface HudState {
+  biome: string;
+  weather: string;
+  time: string;
+  temperature: number;
+  elevation: number;
+  wind: number;
+  x: number;
+  z: number;
+  heading: number;
+  mode: "walking" | "swimming" | "flying";
+  wildlife: string[];
+  loading: number;
+}
+
+export interface WorldOptions {
+  canvas: HTMLCanvasElement;
+  stage: HTMLElement;
+  seed: number;
+  map?: HTMLCanvasElement;
+  onHud?: (hud: HudState) => void;
+  onReady?: () => void;
+  startHours?: number;
+  startWeather?: WeatherName;
+}
+
+export interface World {
+  /** Hold a direction from on-screen buttons. */
+  press(key: string, down: boolean): void;
+  cycleWeather(): void;
+  advanceTime(hours: number): void;
+  toggleFly(): void;
+  dispose(): void;
+}
+
+interface Chunk {
+  key: string;
+  cx: number;
+  cz: number;
+  config: string;
+  pending: string | null;
+  group: THREE.Group | null;
+}
+
+interface CoverCell {
+  key: string;
+  group: THREE.Group | null;
+  pending: boolean;
+}
+
+type Job =
+  | { kind: "chunk"; key: string; config: string; cx: number; cz: number; segs: number; plantRing: number; near: boolean; priority: number }
+  | { kind: "cover"; key: string; x0: number; z0: number; priority: number }
+  | { kind: "map"; x: number; z: number; priority: number };
+
+export function createWorld(options: WorldOptions): World | null {
+  const { canvas, stage, seed } = options;
+  const coarse = matchMedia("(pointer: coarse)").matches;
+  const lowEnd = coarse || (navigator.hardwareConcurrency ?? 4) <= 4;
+  const quality = {
+    rings: lowEnd ? 6 : 9,
+    pixelRatio: Math.min(window.devicePixelRatio, lowEnd ? 1.25 : 1.75),
+    shadow: lowEnd ? 1024 : 2048,
+    coverRadius: lowEnd ? 40 : 60,
+    coverDensity: lowEnd ? 0.8 : 1.3,
+  };
+
+  let renderer: THREE.WebGLRenderer;
+  try {
+    renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance", reversedDepthBuffer: true });
+  } catch (error) {
+    console.error("WebGL unavailable", error);
+    return null;
+  }
+  renderer.setPixelRatio(quality.pixelRatio);
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(65, 1, 0.25, 12000);
+  const viewDistance = (quality.rings + 0.5) * CHUNK_SIZE;
+
+  const terrain = createTerrain(seed);
+  const probe = newSample();
+  const spawn = terrain.findSpawn();
+
+  const atmosphere = createAtmosphere(renderer, scene, camera, {
+    viewDistance,
+    shadowSize: quality.shadow,
+    startHours: options.startHours ?? 7 + Math.random() * 9,
+    startWeather: options.startWeather,
+  });
+  const surface = createSurfaceUniforms();
+  const wind = createWindUniforms();
+  wind.uFadeNear.value = quality.coverRadius * 0.62;
+  wind.uFadeFar.value = quality.coverRadius * 0.98;
+  const terrainMaterial = createTerrainMaterial(surface);
+  const waterMaterial = createWaterMaterial(surface);
+  const flora = createFlora(wind);
+  const fauna = createFauna(scene, terrain, seed);
+  const indexCache = new Map<number, THREE.BufferAttribute>();
+  const world = new THREE.Group();
+  scene.add(world);
+
+  // ---------- Workers ----------
+  const workerCount = Math.max(1, Math.min(4, (navigator.hardwareConcurrency ?? 4) - 1));
+  const workers: { worker: Worker; busy: boolean }[] = [];
+  const results: { data: any; job: Job }[] = [];
+  const inflight = new Map<number, Job>();
+  let jobId = 0;
+  for (let i = 0; i < workerCount; i++) {
+    const worker = new Worker(new URL("./chunk-worker.ts", import.meta.url), { type: "module" });
+    worker.postMessage({ type: "init", seed });
+    const slot = { worker, busy: false };
+    worker.onmessage = (event) => {
+      slot.busy = false;
+      const job = inflight.get(event.data.id);
+      inflight.delete(event.data.id);
+      if (job) results.push({ data: event.data, job });
+    };
+    workers.push(slot);
+  }
+  let queue: Job[] = [];
+
+  function dispatch() {
+    if (!queue.length) return;
+    queue.sort((a, b) => a.priority - b.priority);
+    for (const slot of workers) {
+      if (slot.busy || !queue.length) continue;
+      const job = queue.shift()!;
+      const id = ++jobId;
+      inflight.set(id, job);
+      markPending(job);
+      slot.busy = true;
+      if (job.kind === "chunk") {
+        slot.worker.postMessage({ type: "chunk", id, cx: job.cx, cz: job.cz, size: CHUNK_SIZE, segs: job.segs, plantRing: job.plantRing });
+      } else if (job.kind === "cover") {
+        slot.worker.postMessage({ type: "cover", id, x0: job.x0, z0: job.z0, size: GRASS_CELL, density: quality.coverDensity });
+      } else {
+        slot.worker.postMessage({ type: "map", id, x: job.x, z: job.z, res: 128, scale: 10 });
+      }
+    }
+  }
+
+  // ---------- Chunks ----------
+  const chunks = new Map<string, Chunk>();
+
+  function lodFor(ring: number) {
+    const segs = ring <= 1 ? 64 : ring <= 3 ? 32 : ring <= 6 ? 16 : 8;
+    const plantRing = ring <= 2 ? 2 : ring <= 3 ? 3 : ring <= 4 ? 4 : ring <= 6 ? 6 : -1;
+    const near = ring <= 1;
+    return { segs, plantRing, near, config: `${segs}|${plantRing}|${near ? 1 : 0}` };
+  }
+
+  function indexFor(segs: number) {
+    let index = indexCache.get(segs);
+    if (!index) {
+      index = new THREE.BufferAttribute(chunkIndices(segs), 1);
+      indexCache.set(segs, index);
+    }
+    return index;
+  }
+
+  const matrix = new THREE.Matrix4();
+  const quaternion = new THREE.Quaternion();
+  const position = new THREE.Vector3();
+  const scale = new THREE.Vector3();
+  const color = new THREE.Color();
+
+  function instanced(geometry: THREE.BufferGeometry, material: THREE.Material, list: Float32Array, castShadow: boolean) {
+    const count = list.length / INSTANCE_STRIDE;
+    const meshInstances = new THREE.InstancedMesh(geometry, material, count);
+    for (let i = 0; i < count; i++) {
+      const o = i * INSTANCE_STRIDE;
+      position.set(list[o], list[o + 1], list[o + 2]);
+      quaternion.setFromAxisAngle(UP, list[o + 3]);
+      scale.setScalar(list[o + 4]);
+      matrix.compose(position, quaternion, scale);
+      meshInstances.setMatrixAt(i, matrix);
+      meshInstances.setColorAt(i, color.setRGB(list[o + 5], list[o + 6], list[o + 7]));
+    }
+    meshInstances.instanceMatrix.needsUpdate = true;
+    if (meshInstances.instanceColor) meshInstances.instanceColor.needsUpdate = true;
+    meshInstances.computeBoundingSphere();
+    meshInstances.castShadow = castShadow;
+    meshInstances.receiveShadow = true;
+    return meshInstances;
+  }
+
+  function buildChunkGroup(result: ChunkResult, segs: number, near: boolean) {
+    const group = new THREE.Group();
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.BufferAttribute(result.positions, 3));
+    geometry.setAttribute("normal", new THREE.BufferAttribute(result.normals, 3));
+    geometry.setAttribute("color", new THREE.BufferAttribute(result.colors, 3));
+    geometry.setIndex(indexFor(segs));
+    const x0 = result.positions[0];
+    const z0 = result.positions[2];
+    geometry.boundingBox = new THREE.Box3(new THREE.Vector3(x0, result.minY, z0), new THREE.Vector3(x0 + CHUNK_SIZE, result.maxY, z0 + CHUNK_SIZE));
+    geometry.boundingSphere = geometry.boundingBox.getBoundingSphere(new THREE.Sphere());
+    const ground = new THREE.Mesh(geometry, terrainMaterial);
+    ground.receiveShadow = true;
+    ground.castShadow = near;
+    group.add(ground);
+
+    if (result.water) {
+      const w = result.water;
+      const count = w.depth.length;
+      const waterGeometry = new THREE.BufferGeometry();
+      waterGeometry.setAttribute("position", new THREE.BufferAttribute(w.positions, 3));
+      const normals = new Float32Array(count * 3);
+      const uvs = new Float32Array(count * 2);
+      for (let i = 0; i < count; i++) {
+        normals[i * 3 + 1] = 1;
+        uvs[i * 2] = w.positions[i * 3] / 19;
+        uvs[i * 2 + 1] = w.positions[i * 3 + 2] / 19;
+      }
+      waterGeometry.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
+      waterGeometry.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
+      waterGeometry.setAttribute("depth", new THREE.BufferAttribute(w.depth, 1));
+      waterGeometry.setAttribute("flow", new THREE.BufferAttribute(w.flow, 3));
+      waterGeometry.setIndex(new THREE.BufferAttribute(w.indices, 1));
+      waterGeometry.computeBoundingSphere();
+      if (waterGeometry.boundingSphere) waterGeometry.boundingSphere.radius += 4;
+      const water = new THREE.Mesh(waterGeometry, waterMaterial);
+      water.receiveShadow = true;
+      water.renderOrder = 2;
+      group.add(water);
+    }
+
+    result.plants.forEach((list, i) => {
+      if (!list) return;
+      const species = PLANTS[i];
+      for (const part of flora.models[species.name].parts) {
+        group.add(instanced(near ? part.near : part.far, part.material, list, near && !!species.castShadow));
+      }
+    });
+    return group;
+  }
+
+  function disposeGroup(group: THREE.Group) {
+    group.traverse((object) => {
+      const m = object as THREE.Mesh;
+      if (m.isMesh && !(m as THREE.InstancedMesh).isInstancedMesh) {
+        // Shared index buffers stay cached; only per-chunk attributes go.
+        m.geometry.dispose();
+      } else if ((m as THREE.InstancedMesh).isInstancedMesh) {
+        (m as THREE.InstancedMesh).dispose();
+      }
+    });
+    group.removeFromParent();
+  }
+
+  // ---------- Ground cover (grass and flowers near the viewer) ----------
+  const cover = new Map<string, CoverCell>();
+
+  function buildCover(lists: Float32Array[]) {
+    const group = new THREE.Group();
+    lists.forEach((list, i) => {
+      if (!list.length) return;
+      const { geometry, material } = flora.cover[i];
+      const m = instanced(geometry, material, list, false);
+      group.add(m);
+    });
+    return group;
+  }
+
+  // ---------- Player ----------
+  const player = {
+    x: spawn.x,
+    z: spawn.z,
+    y: terrain.sample(spawn.x, spawn.z, probe).height + 1.7,
+    yaw: 0,
+    pitch: -0.04,
+    speed: 0,
+    turn: 0,
+    vy: 0,
+    jump: 0,
+    flying: false,
+    flyHeight: 0,
+    bob: 0,
+  };
+  // Face whichever way has the longest view (the lowest ground ahead).
+  {
+    let best = Infinity;
+    for (let a = 0; a < 16; a++) {
+      const yaw = (a / 16) * Math.PI * 2;
+      let sum = 0;
+      for (const d of [60, 140, 260]) sum += terrain.sample(spawn.x - Math.sin(yaw) * d, spawn.z - Math.cos(yaw) * d, probe).height;
+      if (sum < best) {
+        best = sum;
+        player.yaw = yaw;
+      }
+    }
+  }
+
+  const debug = { renderer, scene, camera, terrain, get player() { return player; }, atmosphere, step: (dt: number, n = 1) => { for (let i = 0; i < n; i++) step(dt); } };
+  if (import.meta.env.DEV) (window as any).__world = debug;
+  const keys = new Set<string>();
+  const KEYMAP: Record<string, string> = {
+    ArrowUp: "forward", KeyW: "forward",
+    ArrowDown: "back", KeyS: "back",
+    ArrowLeft: "left", ArrowRight: "right",
+    KeyA: "strafeLeft", KeyD: "strafeRight",
+    ShiftLeft: "fast", ShiftRight: "fast",
+    Space: "jump",
+  };
+  function onKeyDown(event: KeyboardEvent) {
+    const target = event.target as HTMLElement | null;
+    if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) return;
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    const action = KEYMAP[event.code];
+    if (action) {
+      keys.add(action);
+      event.preventDefault();
+    } else if (event.code === "KeyF") {
+      toggleFly();
+    } else if (event.code === "KeyM" && options.map) {
+      options.map.hidden = !options.map.hidden;
+    }
+  }
+  function onKeyUp(event: KeyboardEvent) {
+    const action = KEYMAP[event.code];
+    if (action) keys.delete(action);
+  }
+  function onBlur() {
+    keys.clear();
+  }
+  window.addEventListener("keydown", onKeyDown);
+  window.addEventListener("keyup", onKeyUp);
+  window.addEventListener("blur", onBlur);
+
+  // Drag to look around.
+  let dragging: { id: number; x: number; y: number } | null = null;
+  function onPointerDown(event: PointerEvent) {
+    dragging = { id: event.pointerId, x: event.clientX, y: event.clientY };
+    canvas.setPointerCapture(event.pointerId);
+    canvas.focus({ preventScroll: true });
+  }
+  function onPointerMove(event: PointerEvent) {
+    if (!dragging || dragging.id !== event.pointerId) return;
+    const dx = event.clientX - dragging.x;
+    const dy = event.clientY - dragging.y;
+    dragging.x = event.clientX;
+    dragging.y = event.clientY;
+    player.yaw -= dx * 0.0045;
+    player.pitch = THREE.MathUtils.clamp(player.pitch - dy * 0.0035, -1.3, 1.2);
+  }
+  function onPointerUp(event: PointerEvent) {
+    if (dragging?.id === event.pointerId) dragging = null;
+  }
+  canvas.addEventListener("pointerdown", onPointerDown);
+  canvas.addEventListener("pointermove", onPointerMove);
+  canvas.addEventListener("pointerup", onPointerUp);
+  canvas.addEventListener("pointercancel", onPointerUp);
+
+  function toggleFly() {
+    player.flying = !player.flying;
+  }
+
+  let mode: HudState["mode"] = "walking";
+
+  function movePlayer(dt: number) {
+    const fast = keys.has("fast");
+    const forward = (keys.has("forward") ? 1 : 0) - (keys.has("back") ? 1 : 0);
+    const strafe = (keys.has("strafeRight") ? 1 : 0) - (keys.has("strafeLeft") ? 1 : 0);
+    const turn = (keys.has("left") ? 1 : 0) - (keys.has("right") ? 1 : 0);
+    player.turn += (turn * 1.7 - player.turn) * Math.min(1, dt * 8);
+    player.yaw += player.turn * dt;
+
+    terrain.sample(player.x, player.z, probe);
+    const swimming = !player.flying && probe.water > probe.height + 1.35;
+    mode = player.flying ? "flying" : swimming ? "swimming" : "walking";
+    const base = player.flying ? (fast ? 120 : 35) : swimming ? (fast ? 9 : 2.4) : fast ? 28 : 5.5;
+    const target = (forward !== 0 || strafe !== 0 ? base : 0) * (forward < 0 && !strafe ? 0.6 : 1);
+    player.speed += (target - player.speed) * Math.min(1, dt * (target > player.speed ? 3 : 5));
+    const length = Math.hypot(forward, strafe) || 1;
+    const fx = -Math.sin(player.yaw);
+    const fz = -Math.cos(player.yaw);
+    const rx = -fz;
+    const rz = fx;
+    const dirX = (fx * forward + rx * strafe) / length;
+    const dirZ = (fz * forward + rz * strafe) / length;
+    if (forward || strafe) {
+      player.x += dirX * player.speed * dt;
+      player.z += dirZ * player.speed * dt;
+    } else if (player.speed > 0.01) {
+      player.x += fx * player.speed * dt * 0.3;
+      player.z += fz * player.speed * dt * 0.3;
+    }
+
+    terrain.sample(player.x, player.z, probe);
+    const ground = probe.height;
+    let eye: number;
+    if (player.flying) {
+      player.flyHeight += (70 - player.flyHeight) * Math.min(1, dt * 0.8);
+      eye = Math.max(ground, probe.water) + player.flyHeight;
+    } else {
+      player.flyHeight += (0 - player.flyHeight) * Math.min(1, dt * 1.5);
+      const walking = ground + 1.7;
+      const floating = probe.water + 0.4 + Math.sin(performance.now() * 0.0016) * 0.06;
+      eye = (probe.water > ground + 1.35 ? floating : walking) + player.flyHeight;
+      // Jump.
+      if (keys.has("jump") && player.jump === 0 && !swimming) player.vy = 4.6;
+      player.vy -= 9.81 * dt;
+      player.jump = Math.max(0, player.jump + player.vy * dt);
+      if (player.jump === 0) player.vy = 0;
+      eye += player.jump;
+      // Footsteps.
+      if (player.speed > 0.5 && !swimming && player.jump === 0) player.bob += dt * player.speed * 1.9;
+      eye += Math.sin(player.bob) * 0.035 * Math.min(1, player.speed / 5) * (fast ? 0.4 : 1);
+    }
+    // Ease vertical motion so steps over rough ground feel like walking, not teleporting.
+    const ease = player.flying ? 3 : 14;
+    player.y += (eye - player.y) * Math.min(1, dt * ease);
+    if (player.y < ground + 0.6) player.y = ground + 0.6;
+    camera.position.set(player.x, player.y, player.z);
+    camera.rotation.set(player.pitch, player.yaw, Math.sin(player.bob * 0.5) * 0.004, "YXZ");
+  }
+
+  // ---------- Streaming ----------
+  let loading = 1;
+  let ready = false;
+
+  function stream() {
+    const pcx = Math.floor(player.x / CHUNK_SIZE);
+    const pcz = Math.floor(player.z / CHUNK_SIZE);
+    const forwardX = -Math.sin(player.yaw);
+    const forwardZ = -Math.cos(player.yaw);
+    const wanted = new Set<string>();
+    const jobs: Job[] = [];
+    let missingNear = 0;
+    let nearTotal = 0;
+    for (let dz = -quality.rings; dz <= quality.rings; dz++) {
+      for (let dx = -quality.rings; dx <= quality.rings; dx++) {
+        const ring = Math.max(Math.abs(dx), Math.abs(dz));
+        if (Math.hypot(dx, dz) > quality.rings + 0.7) continue;
+        const cx = pcx + dx;
+        const cz = pcz + dz;
+        const key = `${cx},${cz}`;
+        wanted.add(key);
+        const lod = lodFor(ring);
+        let chunk = chunks.get(key);
+        if (!chunk) {
+          chunk = { key, cx, cz, config: "", pending: null, group: null };
+          chunks.set(key, chunk);
+        }
+        if (ring <= 2) {
+          nearTotal++;
+          if (!chunk.group) missingNear++;
+        }
+        if (chunk.config !== lod.config && chunk.pending !== lod.config) {
+          // Nearer first; things in front before things behind.
+          const centerX = (cx + 0.5) * CHUNK_SIZE - player.x;
+          const centerZ = (cz + 0.5) * CHUNK_SIZE - player.z;
+          const dist = Math.hypot(centerX, centerZ);
+          const ahead = dist > 1 ? (centerX * forwardX + centerZ * forwardZ) / dist : 1;
+          const priority = dist * (1.4 - ahead * 0.5) - (chunk.group ? 0 : 60);
+          jobs.push({ kind: "chunk", key, config: lod.config, cx, cz, segs: lod.segs, plantRing: lod.plantRing, near: lod.near, priority });
+        }
+      }
+    }
+    for (const [key, chunk] of chunks) {
+      if (!wanted.has(key)) {
+        if (chunk.group) disposeGroup(chunk.group);
+        chunks.delete(key);
+      }
+    }
+
+    // Ground cover cells.
+    const coverWanted = new Set<string>();
+    const reach = quality.coverRadius + GRASS_CELL;
+    const gx0 = Math.floor((player.x - reach) / GRASS_CELL);
+    const gx1 = Math.floor((player.x + reach) / GRASS_CELL);
+    const gz0 = Math.floor((player.z - reach) / GRASS_CELL);
+    const gz1 = Math.floor((player.z + reach) / GRASS_CELL);
+    if (!player.flying) {
+      for (let gz = gz0; gz <= gz1; gz++) {
+        for (let gx = gx0; gx <= gx1; gx++) {
+          const cxm = (gx + 0.5) * GRASS_CELL - player.x;
+          const czm = (gz + 0.5) * GRASS_CELL - player.z;
+          const dist = Math.hypot(cxm, czm);
+          if (dist > quality.coverRadius + GRASS_CELL * 0.75) continue;
+          const key = `${gx},${gz}`;
+          coverWanted.add(key);
+          let cell = cover.get(key);
+          if (!cell) {
+            cell = { key, group: null, pending: false };
+            cover.set(key, cell);
+          }
+          if (!cell.group && !cell.pending) jobs.push({ kind: "cover", key, x0: gx * GRASS_CELL, z0: gz * GRASS_CELL, priority: dist * 1.2 + 20 });
+        }
+      }
+    }
+    for (const [key, cell] of cover) {
+      if (!coverWanted.has(key)) {
+        if (cell.group) disposeGroup(cell.group);
+        cover.delete(key);
+      }
+    }
+
+    // Replace the queue with this frame's wishes (keeps the order fresh as you turn and move).
+    queue = jobs;
+    const mapJob = mapWanted();
+    if (mapJob) queue.push(mapJob);
+    dispatch();
+    loading = nearTotal ? missingNear / nearTotal : 0;
+  }
+
+  function markPending(job: Job) {
+    if (job.kind === "chunk") {
+      const chunk = chunks.get(job.key);
+      if (chunk) chunk.pending = job.config;
+    } else if (job.kind === "cover") {
+      const cell = cover.get(job.key);
+      if (cell) cell.pending = true;
+    } else {
+      mapPending = true;
+      mapRequested = { x: job.x, z: job.z };
+    }
+  }
+  function applyResults(budgetMs: number) {
+    const start = performance.now();
+    while (results.length && performance.now() - start < budgetMs) {
+      const { data, job } = results.shift()!;
+      if (job.kind === "chunk") {
+        const chunk = chunks.get(job.key);
+        if (!chunk) continue;
+        if (chunk.pending === job.config) chunk.pending = null;
+        const group = buildChunkGroup(data.result as ChunkResult, job.segs, job.near);
+        if (chunk.group) disposeGroup(chunk.group);
+        chunk.group = group;
+        chunk.config = job.config;
+        world.add(group);
+      } else if (job.kind === "cover") {
+        const cell = cover.get(job.key);
+        if (!cell) continue;
+        cell.pending = false;
+        if (cell.group) disposeGroup(cell.group);
+        cell.group = buildCover(data.lists as Float32Array[]);
+        world.add(cell.group);
+      } else {
+        mapPending = false;
+        drawMapImage(data.data as Uint8ClampedArray, job.x, job.z);
+      }
+    }
+  }
+
+  // ---------- Minimap ----------
+  const mapCanvas = options.map;
+  const mapContext = mapCanvas?.getContext("2d") ?? null;
+  const mapImage = document.createElement("canvas");
+  mapImage.width = mapImage.height = 128;
+  const mapImageContext = mapImage.getContext("2d");
+  let mapCenter: { x: number; z: number } | null = null;
+  let mapRequested: { x: number; z: number } | null = null;
+  let mapPending = false;
+
+  function mapWanted(): Job | null {
+    if (!mapContext || mapPending) return null;
+    const ref = mapRequested ?? mapCenter;
+    if (ref && Math.hypot(ref.x - player.x, ref.z - player.z) < 120) return null;
+    return { kind: "map", x: player.x, z: player.z, priority: 150 };
+  }
+
+  function drawMapImage(data: Uint8ClampedArray, x: number, z: number) {
+    if (!mapImageContext) return;
+    mapImageContext.putImageData(new ImageData(new Uint8ClampedArray(data), 128, 128), 0, 0);
+    mapCenter = { x, z };
+  }
+
+  function drawMap() {
+    if (!mapContext || !mapCanvas || mapCanvas.hidden || !mapCenter) return;
+    const size = mapCanvas.width;
+    const metresPerPixel = 10;
+    const scaleFactor = size / 128 * 1.6; // zoom in: show ~800 m across
+    mapContext.save();
+    mapContext.clearRect(0, 0, size, size);
+    mapContext.beginPath();
+    mapContext.arc(size / 2, size / 2, size / 2 - 1, 0, Math.PI * 2);
+    mapContext.clip();
+    mapContext.translate(size / 2, size / 2);
+    mapContext.rotate(player.yaw);
+    mapContext.scale(scaleFactor, scaleFactor);
+    mapContext.translate(-(player.x - mapCenter.x) / metresPerPixel - 64, -(player.z - mapCenter.z) / metresPerPixel - 64);
+    mapContext.imageSmoothingEnabled = true;
+    mapContext.drawImage(mapImage, 0, 0);
+    mapContext.restore();
+    // The viewer, always pointing up.
+    mapContext.save();
+    mapContext.translate(size / 2, size / 2);
+    mapContext.fillStyle = "#c2412d";
+    mapContext.strokeStyle = "#fbfbf6";
+    mapContext.lineWidth = 1.5;
+    mapContext.beginPath();
+    mapContext.moveTo(0, -8);
+    mapContext.lineTo(5.5, 6);
+    mapContext.lineTo(0, 3);
+    mapContext.lineTo(-5.5, 6);
+    mapContext.closePath();
+    mapContext.fill();
+    mapContext.stroke();
+    // North marker on the rim.
+    const north = -player.yaw - Math.PI / 2 + Math.PI;
+    const r = size / 2 - 9;
+    mapContext.fillStyle = "#fbfbf6";
+    mapContext.font = "bold 11px KaTeX_Main, serif";
+    mapContext.textAlign = "center";
+    mapContext.textBaseline = "middle";
+    mapContext.fillText("N", Math.cos(north) * r, Math.sin(north) * r);
+    mapContext.restore();
+  }
+
+  // ---------- HUD ----------
+  let hudTimer = 0;
+  function hud() {
+    if (!options.onHud) return;
+    terrain.sample(player.x, player.z, probe);
+    const hours = atmosphere.hours;
+    const hh = Math.floor(hours);
+    const mm = Math.floor((hours - hh) * 60);
+    const diurnal = Math.sin(((hours - 9) / 24) * Math.PI * 2) * 5;
+    const celsius = -12 + probe.temperature * 45 + diurnal - atmosphere.precipitation * 3;
+    const inWater = probe.water > probe.height;
+    const biome = inWater && probe.waterKind === WaterKind.Pond ? "Pond" : inWater && probe.waterKind === WaterKind.River ? "River" : BIOME_NAMES[probe.biome];
+    options.onHud({
+      biome,
+      weather: atmosphere.weatherLabel,
+      time: `${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}`,
+      temperature: Math.round(celsius),
+      elevation: Math.round(Math.max(probe.height, probe.water > -Infinity ? probe.water : probe.height)),
+      wind: Math.round(atmosphere.wind * 60),
+      x: Math.round(player.x),
+      z: Math.round(player.z),
+      heading: ((-player.yaw * 180) / Math.PI % 360 + 360) % 360,
+      mode,
+      wildlife: [...new Set(fauna.nearby())].slice(0, 4),
+      loading,
+    });
+  }
+
+  // ---------- Loop ----------
+  function resize() {
+    const width = stage.clientWidth;
+    const height = stage.clientHeight;
+    if (!width || !height) return;
+    renderer.setSize(width, height, false);
+    camera.aspect = width / height;
+    camera.updateProjectionMatrix();
+    if (mapCanvas) {
+      const css = mapCanvas.clientWidth || 150;
+      mapCanvas.width = mapCanvas.height = Math.round(css * Math.min(2, window.devicePixelRatio));
+    }
+  }
+  const observer = new ResizeObserver(resize);
+  observer.observe(stage);
+  resize();
+
+  let last = performance.now();
+  let elapsed = 0;
+  let streamTimer = 0;
+  let frame = 0;
+  let disposed = false;
+
+  function tick(now: number) {
+    if (disposed) return;
+    frame = requestAnimationFrame(tick);
+    const dt = Math.min(0.1, (now - last) / 1000);
+    last = now;
+    step(dt);
+  }
+
+  function step(dt: number) {
+    elapsed += dt;
+
+    movePlayer(dt);
+    streamTimer -= dt;
+    if (streamTimer <= 0) {
+      stream();
+      streamTimer = 0.15;
+    } else {
+      dispatch();
+    }
+    applyResults(ready ? 5 : 40);
+
+    terrain.sample(player.x, player.z, probe);
+    atmosphere.update(dt, camera.position, { temperature: probe.temperature, dry: probe.weights[Biome.Desert] + probe.weights[Biome.Alpine] * 0.3 });
+    surface.uTime.value = elapsed;
+    surface.uWet.value = atmosphere.wetness;
+    surface.uSnow.value = atmosphere.snowCover;
+    surface.uWind.value = atmosphere.wind;
+    surface.uWindDir.value.copy(atmosphere.windDir);
+    surface.uRain.value = atmosphere.snowing ? 0 : atmosphere.precipitation;
+    wind.uTime.value = elapsed;
+    wind.uWind.value = 0.15 + atmosphere.wind;
+    wind.uWindDir.value.copy(atmosphere.windDir);
+
+    fauna.update(dt, camera.position, player.speed, atmosphere.daylight, elapsed);
+
+    renderer.render(scene, camera);
+    drawMap();
+
+    if (!ready && loading === 0) {
+      ready = true;
+      options.onReady?.();
+    }
+    hudTimer -= dt;
+    if (hudTimer <= 0) {
+      hudTimer = 0.25;
+      hud();
+    }
+  }
+  frame = requestAnimationFrame(tick);
+
+  return {
+    press(key, down) {
+      if (down) keys.add(key);
+      else keys.delete(key);
+    },
+    cycleWeather() {
+      atmosphere.cycleWeather();
+    },
+    advanceTime(hours) {
+      atmosphere.setHours(atmosphere.hours + hours);
+    },
+    toggleFly,
+    dispose() {
+      disposed = true;
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onBlur);
+      workers.forEach(({ worker }) => worker.terminate());
+      fauna.dispose();
+      atmosphere.dispose();
+      renderer.dispose();
+    },
+  };
+}
+
+const UP = new THREE.Vector3(0, 1, 0);
