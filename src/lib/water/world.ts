@@ -236,7 +236,7 @@ export function createWaterWorld(options: WaterWorldOptions): WaterWorld | null 
   tileCanvas.height = 512;
   const tileContext = tileCanvas.getContext("2d");
   if (!tileContext) throw new Error("The pool tile texture could not be created.");
-  tileContext.fillStyle = "#3d3b2b";
+  tileContext.fillStyle = "#73694f";
   tileContext.fillRect(0, 0, tileCanvas.width, tileCanvas.height);
   for (let fleck = 0; fleck < 6500; fleck++) {
     const brightness = Math.floor(72 + Math.random() * 70);
@@ -1597,6 +1597,8 @@ export function createWaterWorld(options: WaterWorldOptions): WaterWorld | null 
     scatter: recipe.water.scatter,
     lite,
   });
+  // Sunlight focused by the waves dances across the bed; much fainter under cloud.
+  surface.addCaustics(tileMaterial, THREE.MathUtils.clamp(recipe.light.sunIntensity / 3.1, 0.15, 1.1));
   const splash = createSplashSystem({
     scene,
     heightAt: (x, z) => surface.heightAt(x, z),

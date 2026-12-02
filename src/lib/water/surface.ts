@@ -43,6 +43,8 @@ export interface PondSurface {
   update(elapsed: number, wind: number): void;
   render(): void;
   setSize(width: number, height: number, pixelRatio: number): void;
+  /** Light the given underwater material with caustics focused by the surface waves. */
+  addCaustics(material: THREE.MeshStandardMaterial, strength: number): void;
   dispose(): void;
 }
 
@@ -55,6 +57,134 @@ const SWELL = [
   const k = (2 * Math.PI) / wave.wavelength;
   return { ...wave, k, omega: Math.sqrt(GRAVITY_UNITS * k) };
 });
+
+// Surface slope from the three sources of waves: dispersive ripples (height texture), drifting
+// wind wavelets with gusts, and the faint swell. Shared by the water shader and the caustics.
+const SLOPE_GLSL = /* glsl */ `
+  uniform sampler2D tRipple;
+  uniform sampler2D tDetail;
+  uniform vec4 uRippleBounds;
+  uniform vec2 uRippleTexel;
+  uniform vec2 uRippleTexelWorld;
+  uniform float uTime;
+  uniform float uWind;
+  uniform vec2 uWindDirection;
+  uniform vec4 uSwell[3];
+  uniform float uSwellAmplitude;
+
+  float hash(vec2 p) {
+    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+  }
+  float noise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),
+               mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
+  }
+  float fbm(vec2 p) {
+    float value = 0.0;
+    float amplitude = 0.55;
+    for (int i = 0; i < 4; i++) {
+      value += noise(p) * amplitude;
+      p = p * 2.03 + vec2(1.7, 9.2);
+      amplitude *= 0.5;
+    }
+    return value;
+  }
+
+  vec2 rippleSlope(vec2 p) {
+    vec2 uv = (p - uRippleBounds.xy) * uRippleBounds.zw;
+    if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return vec2(0.0);
+    float l = texture2D(tRipple, uv - vec2(uRippleTexel.x, 0.0)).r;
+    float r = texture2D(tRipple, uv + vec2(uRippleTexel.x, 0.0)).r;
+    float d = texture2D(tRipple, uv - vec2(0.0, uRippleTexel.y)).r;
+    float u = texture2D(tRipple, uv + vec2(0.0, uRippleTexel.y)).r;
+    return vec2(r - l, u - d) / (2.0 * uRippleTexelWorld);
+  }
+
+  // Wavelets only, before the gust envelope is applied.
+  vec2 windWavelets(vec2 p) {
+    vec2 w = uWindDirection;
+    mat2 toWind = mat2(w.x, -w.y, w.y, w.x);   // world -> wind frame (+x downwind)
+    mat2 fromWind = mat2(w.x, w.y, -w.y, w.x);
+    vec2 q = toWind * p;
+    // Wavelets drift downwind at roughly their phase speed.
+    vec2 a = texture2D(tDetail, q / 2.6 - vec2(uTime * 0.16, 0.0)).rg * 2.0 - 1.0;
+    mat2 turn = mat2(0.8, 0.6, -0.6, 0.8);
+    vec2 b = texture2D(tDetail, (turn * q) / 0.95 - vec2(uTime * 0.11, uTime * 0.05)).rg * 2.0 - 1.0;
+    b = transpose(turn) * b;
+    vec2 c = texture2D(tDetail, q / 0.37 - vec2(uTime * 0.07, -uTime * 0.02)).rg * 2.0 - 1.0;
+    return fromWind * (a * 0.55 + b * 0.35 + c * 0.22);
+  }
+
+  // Gusts wander across the pond, leaving glassy patches between them.
+  float windStrength(vec2 p) {
+    float gust = smoothstep(0.38, 0.72, fbm(p * 0.075 - uWindDirection * uTime * 0.45));
+    return 0.012 + uWind * mix(0.035, 0.24, gust);
+  }
+
+  vec2 windSlope(vec2 p, float distance) {
+    // Fine ripples average out with distance; keep the far surface from shimmering.
+    return windWavelets(p) * windStrength(p) / (1.0 + distance * 0.035);
+  }
+
+  vec2 swellSlope(vec2 p) {
+    vec2 slope = vec2(0.0);
+    for (int i = 0; i < 3; i++) {
+      float a = atan(uWindDirection.y, uWindDirection.x) + uSwell[i].w;
+      vec2 d = vec2(cos(a), sin(a));
+      slope += d * uSwell[i].x * cos(dot(d, p) * uSwell[i].x - uSwell[i].y * uTime + float(i) * 2.1) * uSwell[i].z;
+    }
+    return slope * uSwellAmplitude;
+  }
+`;
+
+// Caustics: the moving net of light that surface waves focus onto the pond bed. Trace the
+// refracted sun ray from a bed point back up to the surface; to first order the light there
+// is concentrated by 1 / (1 + (1 − 1/n)·depth·∇²h), so crests (∇²h < 0) focus it into bright
+// filaments and troughs spread it thin.
+const CAUSTIC_GLSL = /* glsl */ `
+  uniform vec3 uSunDirection;
+  uniform float uCausticStrength;
+
+  // The longer wavelets do the focusing; the finest ones only blur the pattern.
+  vec2 causticWavelets(vec2 p) {
+    vec2 w = uWindDirection;
+    mat2 toWind = mat2(w.x, -w.y, w.y, w.x);
+    mat2 fromWind = mat2(w.x, w.y, -w.y, w.x);
+    vec2 q = toWind * p;
+    vec2 a = texture2D(tDetail, q / 2.6 - vec2(uTime * 0.16, 0.0)).rg * 2.0 - 1.0;
+    mat2 turn = mat2(0.8, 0.6, -0.6, 0.8);
+    vec2 b = texture2D(tDetail, (turn * q) / 0.95 - vec2(uTime * 0.11, uTime * 0.05)).rg * 2.0 - 1.0;
+    b = transpose(turn) * b;
+    return fromWind * (a * 0.55 + b * 0.35);
+  }
+
+  float causticAt(vec3 p) {
+    float depth = -p.y;
+    if (depth <= 0.002) return 1.0;
+    vec3 down = refract(-normalize(uSunDirection), vec3(0.0, 1.0, 0.0), 1.0 / 1.333);
+    vec2 s = p.xz - down.xz * (p.y / down.y);
+    float strength = windStrength(s);
+    const float e = 0.02;
+    vec2 sxp = rippleSlope(s + vec2(e, 0.0)) + causticWavelets(s + vec2(e, 0.0)) * strength;
+    vec2 sxm = rippleSlope(s - vec2(e, 0.0)) + causticWavelets(s - vec2(e, 0.0)) * strength;
+    vec2 szp = rippleSlope(s + vec2(0.0, e)) + causticWavelets(s + vec2(0.0, e)) * strength;
+    vec2 szm = rippleSlope(s - vec2(0.0, e)) + causticWavelets(s - vec2(0.0, e)) * strength;
+    float laplacian = (sxp.x - sxm.x + szp.y - szm.y) / (2.0 * e);
+    // (1 − 1/n) = 0.25 for water; the slope map is a smoothed version of the real surface, so
+    // its curvature is boosted to stand in for the sharper wavelets it averages away.
+    float focus = 1.0 / max(0.15, 1.0 + 0.25 * 2.5 * depth * laplacian);
+    // Caustics only redistribute light. 1/(1+x) averages to about 1 + σ², so divide that out
+    // (σ estimated from the wavelet strength and depth) to keep the bed's mean brightness.
+    float sigma = 0.625 * depth * strength * 11.0;
+    focus /= 1.0 + min(sigma * sigma, 1.6);
+    // Deeper beds see a blurrier, fainter pattern; very shallow water barely focuses at all.
+    float contrast = uCausticStrength * smoothstep(0.0, 0.12, depth) * exp(-depth * 0.55);
+    return max(mix(1.0, clamp(focus, 0.0, 5.0), clamp(contrast, 0.0, 1.0)), 0.0);
+  }
+`;
 
 function createDetailTexture() {
   // Tileable slope map of wind ripples: a sum of plane waves with integer wavevectors (so it
@@ -179,11 +309,95 @@ export function createPondSurface(options: PondSurfaceOptions): PondSurface {
     return true;
   }
 
+  // ---------- Ambient occlusion ----------
+  // Screen-space, from the depth buffer alone: for each pixel, sample nearby surfaces in a disc
+  // that covers ~0.35 m in the world, and darken by how much of the hemisphere above the
+  // surface they block (Alchemy AO). Computed at half resolution, then upsampled with a
+  // depth-aware filter so it doesn't bleed across silhouettes.
+  const aoTarget = new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false, type: THREE.UnsignedByteType });
+  const depthSize = new THREE.Vector2(1, 1);
+  const aoMaterial = new THREE.ShaderMaterial({
+    uniforms: {
+      tDepth: { value: sceneTarget.depthTexture },
+      uProjection: { value: camera.projectionMatrix },
+      uProjectionInverse: { value: camera.projectionMatrixInverse },
+      uDepthSize: { value: depthSize },
+      uRadius: { value: 0.7 },
+      uIntensity: { value: 1.15 },
+    },
+    defines: { SAMPLES: lite ? 8 : 14 },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = vec4(position.xy, 0.0, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      precision highp float;
+      uniform sampler2D tDepth;
+      uniform mat4 uProjection;
+      uniform mat4 uProjectionInverse;
+      uniform vec2 uDepthSize;
+      uniform float uRadius;
+      uniform float uIntensity;
+      varying vec2 vUv;
+
+      vec3 viewPosition(vec2 uv) {
+        float depth = texture2D(tDepth, uv).r;
+        vec4 view = uProjectionInverse * vec4(uv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
+        return view.xyz / view.w;
+      }
+
+      void main() {
+        float depth = texture2D(tDepth, vUv).r;
+        if (depth >= 0.99999) { gl_FragColor = vec4(1.0); return; }
+        vec3 P = viewPosition(vUv);
+        // Normal from the depth buffer, using whichever neighbour is on the same surface.
+        vec2 texel = 1.0 / uDepthSize;
+        vec3 right = viewPosition(vUv + vec2(texel.x, 0.0)) - P;
+        vec3 left = P - viewPosition(vUv - vec2(texel.x, 0.0));
+        vec3 up = viewPosition(vUv + vec2(0.0, texel.y)) - P;
+        vec3 down = P - viewPosition(vUv - vec2(0.0, texel.y));
+        vec3 dx = abs(right.z) < abs(left.z) ? right : left;
+        vec3 dy = abs(up.z) < abs(down.z) ? up : down;
+        vec3 N = normalize(cross(dx, dy));
+
+        float screenRadius = min(uRadius * uProjection[1][1] / -P.z * 0.5, 0.12);
+        float aspect = uDepthSize.x / uDepthSize.y;
+        // Interleaved gradient noise rotates the pattern per pixel; the upsample smooths it.
+        float spin = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;
+        float occlusion = 0.0;
+        for (int i = 0; i < SAMPLES; i++) {
+          float t = (float(i) + 0.5) / float(SAMPLES);
+          float angle = spin + float(i) * 2.3999632;
+          vec2 offset = vec2(cos(angle) / aspect, sin(angle)) * screenRadius * sqrt(t);
+          vec3 v = viewPosition(vUv + offset) - P;
+          float distanceSquared = dot(v, v);
+          float falloff = 1.0 - smoothstep(uRadius * uRadius * 0.5, uRadius * uRadius * 1.6, distanceSquared);
+          occlusion += max(0.0, dot(v, N) - 0.004 * -P.z) / (distanceSquared + 0.003) * falloff;
+        }
+        float ao = clamp(1.0 - uIntensity * 2.0 * occlusion / float(SAMPLES) * 0.1, 0.0, 1.0);
+        gl_FragColor = vec4(vec3(ao), 1.0);
+      }
+    `,
+    depthTest: false,
+    depthWrite: false,
+  });
+  const aoQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), aoMaterial);
+  aoQuad.frustumCulled = false;
+  const aoScene = new THREE.Scene();
+  aoScene.add(aoQuad);
+
   // ---------- Composite: copy the scene (colour + depth) to the screen ----------
   const copyMaterial = new THREE.ShaderMaterial({
     uniforms: {
       tColor: { value: sceneTarget.texture },
       tDepth: { value: sceneTarget.depthTexture },
+      tAO: { value: aoTarget.texture },
+      uAOTexel: { value: new THREE.Vector2(1, 1) },
+      uNear: { value: camera.near },
+      uFar: { value: camera.far },
     },
     vertexShader: /* glsl */ `
       varying vec2 vUv;
@@ -195,10 +409,33 @@ export function createPondSurface(options: PondSurfaceOptions): PondSurface {
     fragmentShader: /* glsl */ `
       uniform sampler2D tColor;
       uniform sampler2D tDepth;
+      uniform sampler2D tAO;
+      uniform vec2 uAOTexel;
+      uniform float uNear;
+      uniform float uFar;
       varying vec2 vUv;
+      float eyeDepth(float depth) {
+        return (uNear * uFar) / (uFar - depth * (uFar - uNear));
+      }
       void main() {
+        float depth = texture2D(tDepth, vUv).r;
+        float centre = eyeDepth(depth);
+        // Depth-aware 3x3 upsample of the half-resolution occlusion.
+        float ao = 0.0;
+        float weights = 0.0;
+        for (int y = -1; y <= 1; y++) {
+          for (int x = -1; x <= 1; x++) {
+            vec2 uv = vUv + vec2(float(x), float(y)) * uAOTexel;
+            float sampleDepth = eyeDepth(texture2D(tDepth, uv).r);
+            float weight = exp(-abs(sampleDepth - centre) / (0.02 * centre + 0.01));
+            ao += texture2D(tAO, uv).r * weight;
+            weights += weight;
+          }
+        }
+        ao = ao / max(weights, 1e-4);
         gl_FragColor = texture2D(tColor, vUv);
-        gl_FragDepth = texture2D(tDepth, vUv).r;
+        gl_FragColor.rgb *= mix(1.0, ao, 0.85);
+        gl_FragDepth = depth;
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }
@@ -275,20 +512,10 @@ export function createPondSurface(options: PondSurfaceOptions): PondSurface {
       uniform sampler2D tReflection;
       uniform sampler2D tScene;
       uniform sampler2D tDepth;
-      uniform sampler2D tRipple;
-      uniform sampler2D tDetail;
       uniform mat4 uMirrorMatrix;
-      uniform vec4 uRippleBounds;
-      uniform vec2 uRippleTexel;
-      uniform vec2 uRippleTexelWorld;
       uniform vec2 uResolution;
       uniform float uNear;
       uniform float uFar;
-      uniform float uTime;
-      uniform float uWind;
-      uniform vec2 uWindDirection;
-      uniform vec4 uSwell[3];
-      uniform float uSwellAmplitude;
       uniform vec3 uSunDirection;
       uniform vec3 uSunColor;
       uniform vec3 uAbsorption;
@@ -304,26 +531,7 @@ export function createPondSurface(options: PondSurfaceOptions): PondSurface {
         return (uNear * uFar) / (uFar - depth * (uFar - uNear));
       }
 
-      float hash(vec2 p) {
-        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
-      }
-      float noise(vec2 p) {
-        vec2 i = floor(p);
-        vec2 f = fract(p);
-        vec2 u = f * f * (3.0 - 2.0 * f);
-        return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),
-                   mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
-      }
-      float fbm(vec2 p) {
-        float value = 0.0;
-        float amplitude = 0.55;
-        for (int i = 0; i < 4; i++) {
-          value += noise(p) * amplitude;
-          p = p * 2.03 + vec2(1.7, 9.2);
-          amplitude *= 0.5;
-        }
-        return value;
-      }
+      ${SLOPE_GLSL}
 
       // Unpolarised Fresnel reflectance, air to water.
       float fresnel(float cosI) {
@@ -332,46 +540,6 @@ export function createPondSurface(options: PondSurfaceOptions): PondSurface {
         float rs = (cosI - IOR * cosT) / (cosI + IOR * cosT);
         float rp = (IOR * cosI - cosT) / (IOR * cosI + cosT);
         return 0.5 * (rs * rs + rp * rp);
-      }
-
-      vec2 rippleSlope(vec2 p) {
-        vec2 uv = (p - uRippleBounds.xy) * uRippleBounds.zw;
-        if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return vec2(0.0);
-        float l = texture2D(tRipple, uv - vec2(uRippleTexel.x, 0.0)).r;
-        float r = texture2D(tRipple, uv + vec2(uRippleTexel.x, 0.0)).r;
-        float d = texture2D(tRipple, uv - vec2(0.0, uRippleTexel.y)).r;
-        float u = texture2D(tRipple, uv + vec2(0.0, uRippleTexel.y)).r;
-        return vec2(r - l, u - d) / (2.0 * uRippleTexelWorld);
-      }
-
-      vec2 windSlope(vec2 p, float distance) {
-        vec2 w = uWindDirection;
-        mat2 toWind = mat2(w.x, -w.y, w.y, w.x);   // world -> wind frame (+x downwind)
-        mat2 fromWind = mat2(w.x, w.y, -w.y, w.x);
-        vec2 q = toWind * p;
-        // Wavelets drift downwind at roughly their phase speed.
-        vec2 a = texture2D(tDetail, q / 2.6 - vec2(uTime * 0.16, 0.0)).rg * 2.0 - 1.0;
-        mat2 turn = mat2(0.8, 0.6, -0.6, 0.8);
-        vec2 b = texture2D(tDetail, (turn * q) / 0.95 - vec2(uTime * 0.11, uTime * 0.05)).rg * 2.0 - 1.0;
-        b = transpose(turn) * b;
-        vec2 c = texture2D(tDetail, q / 0.37 - vec2(uTime * 0.07, -uTime * 0.02)).rg * 2.0 - 1.0;
-        vec2 slope = fromWind * (a * 0.55 + b * 0.35 + c * 0.22);
-        // Gusts wander across the pond, leaving glassy patches between them.
-        float gust = smoothstep(0.38, 0.72, fbm(p * 0.075 - w * uTime * 0.45));
-        float strength = 0.012 + uWind * mix(0.035, 0.24, gust);
-        // Fine ripples average out with distance; keep the far surface from shimmering.
-        strength *= 1.0 / (1.0 + distance * 0.035);
-        return slope * strength;
-      }
-
-      vec2 swellSlope(vec2 p) {
-        vec2 slope = vec2(0.0);
-        for (int i = 0; i < 3; i++) {
-          float a = atan(uWindDirection.y, uWindDirection.x) + uSwell[i].w;
-          vec2 d = vec2(cos(a), sin(a));
-          slope += d * uSwell[i].x * cos(dot(d, p) * uSwell[i].x - uSwell[i].y * uTime + float(i) * 2.1) * uSwell[i].z;
-        }
-        return slope * uSwellAmplitude;
       }
 
       void main() {
@@ -500,7 +668,12 @@ export function createPondSurface(options: PondSurfaceOptions): PondSurface {
       }
       renderer.shadowMap.autoUpdate = previousAutoUpdate;
 
+      renderer.setRenderTarget(aoTarget);
+      renderer.render(aoScene, camera);
+
       renderer.setRenderTarget(null);
+      copyMaterial.uniforms.uNear.value = camera.near;
+      copyMaterial.uniforms.uFar.value = camera.far;
       uniforms.uNear.value = camera.near;
       uniforms.uFar.value = camera.far;
       renderer.render(screenScene, camera);
@@ -512,6 +685,28 @@ export function createPondSurface(options: PondSurfaceOptions): PondSurface {
       sceneTarget.setSize(w, h);
       reflectionTarget.setSize(Math.max(1, Math.round(w * reflectionScale)), Math.max(1, Math.round(h * reflectionScale)));
       uniforms.uResolution.value.set(w, h);
+      depthSize.set(w, h);
+      const aoWidth = Math.max(1, Math.round(w / 2));
+      const aoHeight = Math.max(1, Math.round(h / 2));
+      aoTarget.setSize(aoWidth, aoHeight);
+      copyMaterial.uniforms.uAOTexel.value.set(1 / aoWidth, 1 / aoHeight);
+    },
+    addCaustics(material, strength) {
+      material.onBeforeCompile = (shader) => {
+        for (const name of ["tRipple", "tDetail", "uRippleBounds", "uRippleTexel", "uRippleTexelWorld", "uTime", "uWind", "uWindDirection", "uSwell", "uSwellAmplitude", "uSunDirection"] as const) {
+          shader.uniforms[name] = uniforms[name];
+        }
+        shader.uniforms.uCausticStrength = { value: strength };
+        material.userData.causticUniforms = shader.uniforms;
+        shader.vertexShader = shader.vertexShader
+          .replace("#include <common>", "#include <common>\nvarying vec3 vCausticWorld;")
+          .replace("#include <worldpos_vertex>", "#include <worldpos_vertex>\nvCausticWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;");
+        shader.fragmentShader = shader.fragmentShader
+          .replace("#include <common>", `#include <common>\nvarying vec3 vCausticWorld;\n${SLOPE_GLSL}\n${CAUSTIC_GLSL}`)
+          .replace("#include <lights_fragment_end>", "#include <lights_fragment_end>\nreflectedLight.directDiffuse *= causticAt(vCausticWorld);");
+      };
+      material.customProgramCacheKey = () => "pond-caustics";
+      material.needsUpdate = true;
     },
     dispose() {
       sceneTarget.depthTexture?.dispose();
@@ -520,6 +715,9 @@ export function createPondSurface(options: PondSurfaceOptions): PondSurface {
       detailTexture.dispose();
       copyGeometry.dispose();
       copyMaterial.dispose();
+      aoTarget.dispose();
+      aoMaterial.dispose();
+      aoQuad.geometry.dispose();
       waterMaterial.dispose();
     },
   };
