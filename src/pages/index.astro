@@ -37,10 +37,8 @@ const pad = (n: number) => String(n).padStart(3, "0");
       <h1>I build things<br /><em>to see how they work.</em></h1>
     </div>
 
-    <p class="caption wrap mono" id="hero-caption" aria-live="polite">
-      <span id="hero-today">This pond was generated when you opened the page. Reload for a new one.</span>
-      <span class="how" id="hero-how">Drag to look · click to throw a pebble · focus + arrows to sail</span>
-    </p>
+    <!-- Only shown if WebGL fails to start. -->
+    <p class="caption wrap mono" id="hero-caption" aria-live="polite" hidden></p>
   </header>
 
   <main>
@@ -124,13 +122,12 @@ const pad = (n: number) => String(n).padStart(3, "0");
     onUnsupported: () => {
       stage.classList.add("no-webgl");
       caption.textContent = "Your browser didn't start WebGL, so the live pond is off. The log below still works.";
+      caption.hidden = false;
     },
   });
 
   if (world) {
     stage.classList.add("ready");
-    document.querySelector("#hero-today")!.textContent = `${world.summary} Reload for a different one.`;
-    if (!world.hasBoat) document.querySelector("#hero-how")!.textContent = "Drag to look · click to throw a pebble";
     window.addEventListener("pagehide", () => world.dispose(), { once: true });
   }
 </script>
@@ -204,6 +201,7 @@ const pad = (n: number) => String(n).padStart(3, "0");
     color: rgba(251, 248, 239, 0.88);
     pointer-events: none;
   }
+  .caption[hidden] { display: none; }
 
   /* ---------- About + Now ---------- */
   .about {
@@ -302,6 +300,5 @@ const pad = (n: number) => String(n).padStart(3, "0");
   }
   @media (max-width: 520px) {
     .links { gap: 14px; }
-    .caption .how { display: none; }
   }
 </style>
