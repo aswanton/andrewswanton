@@ -1,6 +1,7 @@
 // On-screen keypads for touch devices: a calculator-style number pad with the worksheet's own
 // operators (≔ to define, = to evaluate, fraction, power, root), then a tab of the units an
-// electronics notebook uses most, then MathLive's letters and Greek.
+// electronics notebook uses most, a tab for complex numbers and Laplace transforms, then
+// MathLive's letters and Greek.
 
 import type { VirtualKeyboardLayout } from "mathlive";
 
@@ -29,4 +30,15 @@ const units: VirtualKeyboardLayout = {
   ],
 };
 
-export const KEYPAD_LAYOUTS = [numberPad, units, "alphabetic", "greek"] as const;
+const circuits: VirtualKeyboardLayout = {
+  label: "j 𝓛",
+  tooltip: "Complex numbers and Laplace transforms",
+  rows: [
+    [key("j", "j"), key("\\left|#0\\right|", "|z|"), key("\\arg\\left(#0\\right)", "arg"), key("\\operatorname{Re}\\left(#0\\right)", "Re"), key("\\operatorname{Im}\\left(#0\\right)", "Im"), "[backspace]"],
+    [key("\\mathcal{L}\\left\\lbrace #0\\right\\rbrace", "𝓛{ }"), key("\\mathcal{L}^{-1}\\left\\lbrace #0\\right\\rbrace", "𝓛⁻¹{ }"), key("s"), key("t"), key("\\Phi\\left(#0\\right)", "Φ"), key("\\omega", "ω")],
+    [key("e^{#0}", "eˣ"), key("\\frac{\\mathrm{d}}{\\mathrm{d}#0}", "d/dx"), key("\\int_{#0}^{#0}#0\\,\\mathrm{d}#0", "∫"), key("\\log\\left(#0\\right)", "log"), key("\\pi", "π"), key("\\cdot", "×")],
+    [key("f"), key("\\left(#0\\right)", "( )"), key("\\coloneq", "≔", { class: "action" }), key("=", "=", { class: "action" }), "[left]", "[right]"],
+  ],
+};
+
+export const KEYPAD_LAYOUTS = [numberPad, units, circuits, "alphabetic", "greek"] as const;

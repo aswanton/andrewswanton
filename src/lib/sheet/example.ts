@@ -25,11 +25,11 @@ const activeLowPass = (): SchematicData => ({
 });
 
 /** Bump when the example changes, so untouched copies saved in browsers get replaced. */
-export const EXAMPLE_REVISION = 2;
+export const EXAMPLE_REVISION = 3;
 
 /**
- * A worked electronics example: an inverting op-amp low-pass filter, its frequency response
- * and its step response (checked with a derivative and an integral).
+ * A worked electronics example: an inverting op-amp low-pass filter, its transfer function
+ * evaluated with complex numbers, and its step response by inverse Laplace transform (checked with a derivative and an integral).
  */
 export function exampleSheet(): SheetData {
   let id = 0;
@@ -43,7 +43,7 @@ export function exampleSheet(): SheetData {
     example: EXAMPLE_REVISION,
     title: {
       project: "Active filter",
-      subject: "Inverting op-amp low-pass: response and step",
+      subject: "Inverting op-amp low-pass: H(s), Bode and step response",
       by: "A. Swanton",
       date: new Date().toISOString().slice(0, 10),
       sheet: "1 of 1",
@@ -58,26 +58,29 @@ export function exampleSheet(): SheetData {
       text(23, 7, "dB pass-band gain"),
       math(2, 11, "\\tau\\coloneq R_{2}\\cdot C_{1}="),
       math(14, 11, "f_{c}\\coloneq\\frac{1}{2\\cdot\\pi\\cdot\\tau}="),
-      math(2, 15, "H\\left(f\\right)\\coloneq\\frac{A_{0}}{\\sqrt{1+\\left(\\frac{f}{f_{c}}\\right)^2}}"),
-      math(20, 15, "G\\left(f\\right)\\coloneq20\\cdot\\log\\left(H\\left(f\\right)\\right)"),
-      math(2, 20, "G\\left(f_{c}\\right)="),
-      math(11, 20, "G\\left(10\\,\\mathrm{kHz}\\right)="),
-      text(24, 20, "dB"),
-      text(2, 24, "Frequency response (dB), with the −3 dB line:"),
-      plot(2, 26, { y: "G\\left(f\\right),G_{0}-3", x: "f", xMin: "10\\,\\mathrm{Hz}", xMax: "100\\,\\mathrm{kHz}", logX: true }),
+      text(2, 15, "Transfer function, from the feedback impedance (R₂ ∥ C₁) over R₁:"),
+      math(2, 17, "Z_{f}\\left(s\\right)\\coloneq\\frac{1}{\\frac{1}{R_{2}}+s\\cdot C_{1}}"),
+      math(18, 17, "H\\left(s\\right)\\coloneq-\\frac{Z_{f}\\left(s\\right)}{R_{1}}"),
+      math(2, 22, "H\\left(j\\cdot2\\cdot\\pi\\cdot f_{c}\\right)="),
+      math(18, 22, "\\left|H\\left(j\\cdot2\\cdot\\pi\\cdot f_{c}\\right)\\right|="),
+      math(2, 26, "\\arg\\left(H\\left(j\\cdot2\\cdot\\pi\\cdot f_{c}\\right)\\right)="),
+      text(18, 26, "inverted, then 45° of lag at the corner"),
+      math(2, 30, "G\\left(f\\right)\\coloneq20\\cdot\\log\\left(\\left|H\\left(j\\cdot2\\cdot\\pi\\cdot f\\right)\\right|\\right)"),
+      math(24, 30, "G\\left(10\\,\\mathrm{kHz}\\right)="),
+      text(2, 34, "Frequency response (dB), with the −3 dB line:"),
+      plot(2, 36, { y: "G\\left(f\\right),G_{0}-3", x: "f", xMin: "10\\,\\mathrm{Hz}", xMax: "100\\,\\mathrm{kHz}", logX: true }),
 
-      text(2, 43, "2. Step response to a 0.5 V input step"),
-      math(2, 45, "V_{\\mathrm{in}}\\coloneq0.5\\,\\mathrm{V}"),
-      math(13, 45, "v_{o}\\left(t\\right)\\coloneq-A_{0}\\cdot V_{\\mathrm{in}}\\cdot\\left(1-e^{-\\frac{t}{\\tau}}\\right)"),
-      math(2, 49, "v_{o}\\left(5\\cdot\\tau\\right)="),
-      math(15, 49, "S\\left(t\\right)\\coloneq\\frac{\\mathrm{d}}{\\mathrm{d}t}v_{o}\\left(t\\right)"),
-      math(28, 49, "S\\left(0\\,\\mathrm{s}\\right)=", "V/us"),
-      text(2, 52, "The op-amp's slew rate must exceed S(0), the steepest part of the edge."),
-      plot(2, 55, { y: "v_{o}\\left(t\\right),-A_{0}\\cdot V_{\\mathrm{in}}", x: "t", xMin: "0\\,\\mathrm{s}", xMax: "5\\cdot\\tau" }),
-      math(2, 72, "i_{C}\\left(t\\right)\\coloneq C_{1}\\cdot\\frac{\\mathrm{d}}{\\mathrm{d}t}v_{o}\\left(t\\right)"),
-      math(2, 76, "\\int_0^{10\\cdot\\tau}i_{C}\\left(t\\right)\\,\\mathrm{d}t=", "nC"),
-      math(17, 76, "-C_{1}\\cdot A_{0}\\cdot V_{\\mathrm{in}}=", "nC"),
-      text(2, 80, "All the charge that flows into C₁ stays on it once the output settles."),
+      text(2, 53, "2. Step response, by inverse Laplace transform"),
+      math(2, 55, "V_{\\mathrm{in}}\\coloneq0.5\\,\\mathrm{V}"),
+      math(13, 55, "v_{\\mathrm{in}}\\left(t\\right)\\coloneq V_{\\mathrm{in}}\\cdot\\Phi\\left(t\\right)"),
+      math(2, 59, "v_{o}\\left(t\\right)\\coloneq\\mathcal{L}^{-1}\\left\\lbrace H\\left(s\\right)\\cdot\\frac{V_{\\mathrm{in}}}{s}\\right\\rbrace"),
+      math(2, 64, "v_{o}\\left(5\\cdot\\tau\\right)="),
+      math(15, 64, "-A_{0}\\cdot V_{\\mathrm{in}}\\cdot\\left(1-e^{-5}\\right)="),
+      text(33, 64, "closed form"),
+      math(2, 68, "S_{\\mathrm{max}}\\coloneq\\frac{A_{0}\\cdot V_{\\mathrm{in}}}{\\tau}=", "V/us"),
+      text(16, 68, "the op-amp's slew rate must exceed this"),
+      text(2, 72, "Input step and output:"),
+      plot(2, 74, { y: "v_{\\mathrm{in}}\\left(t\\right),v_{o}\\left(t\\right)", x: "t", xMin: "-\\tau", xMax: "5\\cdot\\tau" }),
     ],
   };
   // Make room under the section 1 heading for the circuit.

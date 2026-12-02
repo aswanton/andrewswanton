@@ -21,6 +21,7 @@ export type Node =
   | { type: "fact"; a: Node }
   | { type: "deriv"; order: number; variable: string; body: Node }
   | { type: "integral"; variable: string; lower: Node; upper: Node; body: Node }
+  | { type: "laplace"; inverse: boolean; body: Node }
   | { type: "series"; kind: "sum" | "prod"; variable: string; lower: Node; upper: Node; body: Node };
 
 export type Statement =
@@ -50,7 +51,7 @@ const GREEK: Record<string, string> = {
 export const FUNCTIONS = new Set([
   "sin", "cos", "tan", "sec", "csc", "cot", "arcsin", "arccos", "arctan", "asin", "acos", "atan",
   "sinh", "cosh", "tanh", "ln", "log", "exp", "max", "min", "floor", "ceil", "round", "mod", "sign",
-  "if", "atan2", "gcd", "lcm",
+  "if", "atan2", "gcd", "lcm", "arg",
 ]);
 
 const SPACING = new Set([",", ";", ":", "!", " ", "quad", "qquad", "enspace", "thinspace", "medspace", "thickspace", "negthinspace", "displaystyle", "textstyle", "limits", "nolimits"]);
@@ -95,8 +96,8 @@ function tokenize(source: string): Token[] {
           if (inner === "vert" || inner === "lvert" || inner === "rvert" || inner === "|") tokens.push({ t: "sym", v: "|" });
           else if (inner === "{" ) tokens.push({ t: "sym", v: "(" });
           else if (inner === "}") tokens.push({ t: "sym", v: ")" });
-          else if (inner === "lbrack") tokens.push({ t: "sym", v: "(" });
-          else if (inner === "rbrack") tokens.push({ t: "sym", v: ")" });
+          else if (inner === "lbrack" || inner === "lbrace") tokens.push({ t: "sym", v: "(" });
+          else if (inner === "rbrack" || inner === "rbrace") tokens.push({ t: "sym", v: ")" });
           continue;
         }
         const d = s[i];
@@ -115,6 +116,10 @@ function tokenize(source: string): Token[] {
         // \placeholder[..]{..}: skip optional and required args
         if (s[i] === "[") i = s.indexOf("]", i) + 1;
         if (s[i] === "{") i = skipGroup(s, i);
+        continue;
+      }
+      if (name === "lbrace" || name === "rbrace") {
+        tokens.push({ t: "sym", v: name === "lbrace" ? "(" : ")" });
         continue;
       }
       if (name === "{" || name === "}") {
@@ -537,6 +542,33 @@ class Parser {
         return { type: "id", name: "e" };
       }
       if (name === "int") return this.parseIntegral();
+      if (name === "imaginaryI" || name === "imaginaryJ") {
+        this.i++;
+        return { type: "id", name: name === "imaginaryI" ? "i" : "j" };
+      }
+      if (name === "Re" || name === "Im") {
+        this.i++;
+        const args = this.isSym("(") ? this.parseArguments() : [this.parsePower()];
+        return { type: "func", name, args };
+      }
+      if (name === "mathcal" || name === "mathscr") {
+        // 𝓛{f(t)} and 𝓛^{-1}{F(s)}
+        this.i++;
+        const letter = this.takeGroup().map((t) => ("v" in t ? t.v : "")).join("");
+        if (letter !== "L") throw new ParseError(`“\\${name}{${letter}}” isn't supported; 𝓛 is the Laplace transform`);
+        let inverse = false;
+        if (this.isSym("^")) {
+          this.i++;
+          const power = this.takeGroup().map((t) => ("v" in t ? t.v : "")).join("");
+          if (power !== "-1") throw new ParseError("Write the inverse transform as 𝓛^{-1}");
+          inverse = true;
+        }
+        if (!this.isSym("(")) throw new ParseError(inverse ? "Put F(s) in braces after 𝓛⁻¹" : "Put f(t) in braces after 𝓛");
+        this.i++;
+        const body = this.parseExpression();
+        this.expectSym(")");
+        return { type: "laplace", inverse, body };
+      }
       if (name === "sum" || name === "prod") return this.parseSeries(name);
       if (name === "operatorname" || FUNCTIONS.has(name)) {
         this.i++;

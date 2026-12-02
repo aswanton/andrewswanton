@@ -22,6 +22,8 @@ npm run build                # outputs ./dist
 | `"` on empty paper | a text region |
 | `f(x) ≔ …` | a function |
 | `d/dx`, `int`, `sum`, `sqrt` | derivative, integral, sum, root |
+| `j` (or `i`) | imaginary unit: `Z := R + 1/(j·ω·C)`; `|Z|`, `arg(Z)` (shown in degrees), `Re`, `Im`, `conj` |
+| `laplace`, `ilaplace` | `F(s) := 𝓛{f(t)}` and `f(t) := 𝓛⁻¹{F(s)}`, numeric (quadrature forward, Talbot contour inverse); `Φ(t)` is the unit step |
 | **Plot** button | an X–Y graph: y expression(s) left (commas for more traces), variable and limits below, optional log x |
 | **Schematic** button | a drawing: R, C, L, diode, NPN, N/P-MOSFET, op-amp, source, VCC, ground; `R` rotates, `W` wires, `Ctrl/⌘ Z` undoes; wires through a part's pins connect (LTspice style); drag or double-click labels to move or edit |
 | Drag a region | dashed guides when edges line up; snaps to the column/row spacing of its neighbours, and new regions follow that spacing |
@@ -36,14 +38,14 @@ another (`kN*m`, `mm^4`, `kWh`).
 | Path | What |
 | --- | --- |
 | `src/lib/calc/parse.ts` | LaTeX from MathLive → expression tree (definitions, functions, d/dx, ∫, Σ) |
-| `src/lib/calc/evaluate.ts` | Evaluates with units via mathjs; numeric derivatives and Gauss–Legendre integrals |
+| `src/lib/calc/evaluate.ts` | Evaluates with units via mathjs (real or complex); numeric derivatives, Gauss–Legendre integrals and Laplace transforms |
 | `src/lib/calc/units.ts` | Picks the simplest unit (fewest named/base units) and an engineering prefix |
 | `src/lib/calc/sheet.ts` | Runs regions top to bottom, left to right |
 | `src/lib/calc/plot.ts` | Samples plot traces with units and picks axis units |
 | `src/lib/sheet/plot-view.ts` | Draws plots as SVG (linear or log x) |
 | `src/lib/sheet/schematic.ts` | Schematic editor: symbols, placing, rotating, wiring, junction dots, wire hops, alignment guides |
 | `src/lib/sheet/notebook.ts` | The graph-paper sheet: regions, crosshair, dragging, saving to localStorage |
-| `src/lib/sheet/example.ts` | The worked electronics example (op-amp low-pass filter: frequency and step response) |
+| `src/lib/sheet/example.ts` | The worked electronics example (op-amp low-pass filter: H(s) with complex numbers, Bode plot, step response by inverse Laplace) |
 
 Math editing is [MathLive](https://cortexjs.io/mathlive/) (MIT); arithmetic and units are
 [mathjs](https://mathjs.org) (Apache 2.0).

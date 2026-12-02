@@ -6,7 +6,7 @@
 import { evaluateNode, EvalError, siMagnitude, stepLike, type Scope, type Value } from "./evaluate";
 import { math } from "./math";
 import { ParseError, parseStatement, type Node } from "./parse";
-import { applyPrefix, dimsOf, isDimensionless, simplestTerms, type UnitTerm } from "./units";
+import { applyPrefix, dimsOf, isDimensionless, isPureAngle, simplestTerms, type UnitTerm } from "./units";
 
 export interface PlotSpec {
   /** y expression(s), LaTeX, comma-separated for several traces. */
@@ -32,6 +32,11 @@ export interface PlotResult {
 }
 
 const SAMPLES = 241;
+
+function isComplexValue(value: Value) {
+  if (math.isComplex(value)) return true;
+  return math.isUnit(value) && math.isComplex((value as unknown as { value: unknown }).value);
+}
 
 /** Split on commas that aren't inside braces or brackets. */
 export function splitTopLevel(latex: string): string[] {
@@ -67,6 +72,8 @@ function expression(latex: string, what: string): Node {
 function axisScale(sample: Value | null, largest: number): { factor: number; unit: string } {
   if (sample === null || typeof sample === "number" || !math.isUnit(sample)) return { factor: 1, unit: "" };
   const dims = dimsOf(sample);
+  // Pure angles (phase) read in degrees.
+  if (isPureAngle(dims)) return { factor: Math.PI / 180, unit: "°" };
   if (isDimensionless(dims)) return { factor: 1, unit: "" };
   const terms = simplestTerms(dims);
   const shown = applyPrefix(largest || 1, terms);
@@ -124,6 +131,9 @@ export function runPlot(spec: PlotSpec, scope: Scope): PlotResult {
       local.set(variable, stepLike(like, xSI));
       try {
         const value = evaluateNode(trace.node, local);
+        if (siMagnitude(value) !== siMagnitude(value) && isComplexValue(value)) {
+          throw new EvalError("That trace is complex: plot |…|, arg(…), Re(…) or Im(…) of it");
+        }
         const dimsKey = typeof value === "number" ? "" : JSON.stringify(dimsOf(value as never).slice(0, 7));
         if (yDims === null) {
           yDims = dimsKey;
@@ -135,7 +145,7 @@ export function runPlot(spec: PlotSpec, scope: Scope): PlotResult {
         if (Number.isFinite(si)) largestY = Math.max(largestY, Math.abs(si));
         return si;
       } catch (error) {
-        if (error instanceof EvalError && /different units/.test(error.message)) throw error;
+        if (error instanceof EvalError && /different units|is complex/.test(error.message)) throw error;
         firstError ??= error instanceof Error ? error.message : String(error);
         return NaN;
       }

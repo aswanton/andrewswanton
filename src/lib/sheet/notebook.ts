@@ -203,6 +203,8 @@ export function mountNotebook(root: HTMLElement) {
         const unit = document.createElement("button");
         unit.type = "button";
         unit.className = "unit";
+        // Degrees sit right against the number: 135°, not 135 °.
+        if (outcome.result.unitText === "deg") unit.style.cssText = "margin-left:-5px;padding-left:1px";
         unit.title = "Change the unit";
         unit.innerHTML = convertLatexToMarkup(outcome.result.unitLatex);
         unit.addEventListener("click", (event) => {
@@ -629,7 +631,13 @@ export function mountNotebook(root: HTMLElement) {
     // Touch: MathLive's keypad opens on focus. Desktop: the physical keyboard is enough.
     field.mathVirtualKeyboardPolicy = TOUCH ? "auto" : "manual";
     field.smartFence = true;
-    field.inlineShortcuts = { ...field.inlineShortcuts, ":": "\\coloneq" };
+    field.inlineShortcuts = {
+      ...field.inlineShortcuts,
+      ":": "\\coloneq",
+      // Laplace transforms: type the word and get 𝓛{…} or 𝓛⁻¹{…}.
+      laplace: "\\mathcal{L}\\left\\lbrace #? \\right\\rbrace",
+      ilaplace: "\\mathcal{L}^{-1}\\left\\lbrace #? \\right\\rbrace",
+    };
     if (TOUCH) field.addEventListener("focusin", () => window.mathVirtualKeyboard.show());
     field.menuItems = [];
     field.value = latex;

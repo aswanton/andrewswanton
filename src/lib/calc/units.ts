@@ -64,6 +64,11 @@ export function isDimensionless(dims: Dims) {
   return dims.slice(0, SIGNIFICANT_DIMS).every((value) => Math.abs(value) < 1e-9);
 }
 
+/** Exactly one angle (rad, °) and nothing else: a phase. Shown in degrees. */
+export function isPureAngle(dims: Dims) {
+  return isDimensionless(dims) && Math.abs(dims[7] - 1) < 1e-9;
+}
+
 /** Shortest combination of named + base units for these dimensions. */
 export function simplestTerms(dims: Dims): UnitTerm[] {
   let best: { terms: UnitTerm[]; score: number } | null = null;
@@ -205,8 +210,57 @@ export interface Formatted {
 }
 
 /** Format a value in its simplest unit, or in `displayUnit` if given and compatible. */
+/** a + bj, with round-off on either part shown as 0. */
+function formatComplex(re: number, im: number): string {
+  const size = Math.hypot(re, im);
+  const tiny = (x: number) => Math.abs(x) < 1e-15 || Math.abs(x) <= 1e-10 * size;
+  if (tiny(im)) return formatNumber(tiny(re) ? 0 : re);
+  const coefficient = formatNumber(Math.abs(im));
+  const imaginary = `${coefficient === "1" ? "" : coefficient}\\mathrm{j}`;
+  if (tiny(re)) return im < 0 ? `-${imaginary}` : imaginary;
+  return `${formatNumber(re)}${im < 0 ? "-" : "+"}${imaginary}`;
+}
+
+function complexParts(value: unknown): { re: number; im: number } | null {
+  if (math.isComplex(value)) return { re: (value as { re: number }).re, im: (value as { im: number }).im };
+  return null;
+}
+
 export function formatValue(value: unknown, displayUnit?: string): Formatted {
   if (typeof value === "boolean") value = value ? 1 : 0;
+  const plainComplex = complexParts(value);
+  if (plainComplex) {
+    const numberLatex = formatComplex(plainComplex.re, plainComplex.im);
+    return { latex: numberLatex, numberLatex, unitLatex: "", unitText: "" };
+  }
+  if (math.isUnit(value)) {
+    const raw = (value as unknown as { value: unknown }).value;
+    const parts = complexParts(raw);
+    if (parts) {
+      const unit = value as Unit;
+      const wrapNumber = (re: number, im: number) => {
+        const text = formatComplex(re, im);
+        return /[+-]/.test(text.slice(1)) ? `\\left(${text}\\right)` : text;
+      };
+      if (displayUnit) {
+        const target = parseDisplayUnit(displayUnit);
+        if (target && unit.equalBase(target)) {
+          const scale = (math.unit(1, target.formatUnits()) as unknown as { value: number }).value;
+          const numberLatex = wrapNumber(parts.re / scale, parts.im / scale);
+          const terms = (target as unknown as { units: Array<{ prefix: { name: string }; unit: { name: string }; power: number }> }).units
+            .map((part) => ({ symbol: `${part.prefix.name}${part.unit.name}`.replace(/^u(?=[a-zA-Z])/, "μ").replace(/ohm$/, "Ω"), exponent: part.power }));
+          const unitLatex = termsLatex(terms);
+          return { latex: `${numberLatex}\\,${unitLatex}`, numberLatex, unitLatex, unitText: displayUnit };
+        }
+      }
+      const size = Math.hypot(parts.re, parts.im);
+      const { value: shown, terms } = applyPrefix(size || 1, simplestTerms(dimsOf(unit)));
+      const factor = (size || 1) / shown;
+      const numberLatex = wrapNumber(parts.re / factor, parts.im / factor);
+      const unitLatex = termsLatex(terms);
+      return { latex: `${numberLatex}\\,${unitLatex}`, numberLatex, unitLatex, unitText: termsText(terms) };
+    }
+  }
   if (typeof value === "number") {
     const numberLatex = formatNumber(Math.abs(value) < 1e-15 ? 0 : value);
     return { latex: numberLatex, numberLatex, unitLatex: "", unitText: "" };
@@ -228,6 +282,10 @@ export function formatValue(value: unknown, displayUnit?: string): Formatted {
     let si = (unit as unknown as { value: number | null }).value ?? 0;
     // Zero threshold: round-off below 1e-15 (in SI) shows as 0, like Mathcad.
     if (Math.abs(si) < 1e-15) si = 0;
+    if (isPureAngle(dims) && !displayUnit) {
+      const numberLatex = formatNumber(Number(((si * 180) / Math.PI).toPrecision(12)));
+      return { latex: `${numberLatex}\\degree`, numberLatex, unitLatex: "\\degree", unitText: "deg" };
+    }
     if (isDimensionless(dims)) {
       const numberLatex = formatNumber(si);
       return { latex: numberLatex, numberLatex, unitLatex: "", unitText: "" };
