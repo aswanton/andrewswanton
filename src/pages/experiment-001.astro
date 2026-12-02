@@ -1,0 +1,72 @@
+---
+import Base from "../layouts/Base.astro";
+import "../styles/notebook.css";
+---
+
+<Base
+  title="Experiment 001: Engineering notebook · Andrew Swanton"
+  description="A live calculation sheet in the browser: maths written the way it looks on paper, with units that check themselves and simplify, plots and circuit schematics."
+>
+  <div class="app" data-notebook>
+    <header class="toolbar">
+      <span class="toolbar-title"><a class="home" href="/" aria-label="Back to Andrew Swanton">←</a> <span class="label">Experiment 001</span></span>
+      <nav class="tools" aria-label="Sheet">
+        <button type="button" data-action="math" title="New math region (or click the paper and type)">Math region</button>
+        <button type="button" data-action="text" title='New text region (or click the paper and type ")'>Text region</button>
+        <button type="button" data-action="plot" title="New X–Y plot">Plot</button>
+        <button type="button" data-action="schematic" title="New schematic drawing">Schematic</button>
+        <button type="button" data-action="example">Worked example</button>
+        <button type="button" data-action="clear">Clear</button>
+        <button type="button" data-action="print">Print</button>
+        <details class="help">
+          <summary>How to</summary>
+          <div class="help-panel">
+            <p><em>Click the paper</em> to drop the red cross, then just start typing.</p>
+            <table>
+              <tbody>
+                <tr><th><kbd>:</kbd></th><td>define, <span class="m">x ≔ 5 m</span></td></tr>
+                <tr><th><kbd>=</kbd></th><td>at the end, show the result</td></tr>
+                <tr><th><kbd>/</kbd></th><td>fraction</td></tr>
+                <tr><th><kbd>^</kbd> <kbd>_</kbd></th><td>power, subscript (<span class="m">I<sub>x</sub></span>)</td></tr>
+                <tr><th><kbd>*</kbd></th><td>multiply (names like <span class="m">EI</span> are one name, so write <span class="m">E·I</span>)</td></tr>
+                <tr><th><kbd>"</kbd></th><td>start a text region</td></tr>
+                <tr><th><kbd>Enter</kbd></th><td>finish the region</td></tr>
+                <tr><th>f(x) ≔ …</th><td>define a function</td></tr>
+                <tr><th>d/dx</th><td>derivative, e.g. <span class="m">d²/dx² y(x)</span></td></tr>
+                <tr><th>int, sum, sqrt</th><td>integral, sum, root</td></tr>
+                <tr><th>theta, pi</th><td>Greek letters</td></tr>
+                <tr><th>j</th><td>imaginary unit, e.g. <span class="m">Z ≔ R + 1/(j·ω·C)</span>; <span class="m">|Z|</span>, <span class="m">arg(Z)</span>, <span class="m">Re</span>, <span class="m">Im</span>, <span class="m">conj</span></td></tr>
+                <tr><th>laplace, ilaplace</th><td><span class="m">F(s) ≔ 𝓛&#123;f(t)&#125;</span> and <span class="m">f(t) ≔ 𝓛⁻¹&#123;F(s)&#125;</span>, numeric; <span class="m">Φ(t)</span> is the unit step</td></tr>
+                <tr><th>Plot</th><td>y expression(s) on the left (commas for more traces), the variable and its limits below</td></tr>
+                <tr><th>Schematic</th><td>pick a part and click to place; <kbd>R</kbd> rotates, <kbd>W</kbd> draws wires (click to bend, finish on a pin or wire), <kbd>/</kbd> flips the bend, <kbd>Del</kbd> deletes, <kbd>Ctrl/⌘ Z</kbd> undoes; drag or double-click a designator or value to move or edit it. A wire drawn through a part's pins connects to them.</td></tr>
+              </tbody>
+            </table>
+            <p>Units are just names after a number: <span class="m">12 kN</span>, <span class="m">200 GPa</span>, <span class="m">8·10⁶ mm⁴</span>. Results come out in the simplest unit; click a result's unit to show it in another.</p>
+            <p>Sheets evaluate top to bottom, left to right, so define things above where you use them.</p>
+          </div>
+        </details>
+      </nav>
+    </header>
+
+    <main class="desk">
+      <article class="sheet" id="sheet" aria-label="Calculation sheet">
+        <header class="title-block">
+          <label class="field project"><span>Project</span><input data-title="project" autocomplete="off" /></label>
+          <label class="field subject"><span>Subject</span><input data-title="subject" autocomplete="off" /></label>
+          <label class="field by"><span>By</span><input data-title="by" autocomplete="off" /></label>
+          <label class="field date"><span>Date</span><input data-title="date" autocomplete="off" /></label>
+          <label class="field sheetno"><span>Sheet</span><input data-title="sheet" autocomplete="off" /></label>
+        </header>
+        <div class="canvas" data-canvas tabindex="0" aria-label="Graph paper. Click to place the cursor, then type to add maths, or a double quote for text.">
+          <div class="crosshair" data-crosshair hidden aria-hidden="true"></div>
+        </div>
+      </article>
+      <p class="status" data-status aria-live="polite"></p>
+    </main>
+  </div>
+</Base>
+
+<script>
+  import { mountNotebook } from "../lib/sheet/notebook";
+  mountNotebook(document.querySelector<HTMLElement>("[data-notebook]")!);
+</script>

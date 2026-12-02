@@ -1,8 +1,10 @@
 # andrewswanton.com — engineering notebook (experiment)
 
-A Mathcad-style calculation pad in the browser. Click anywhere on the graph paper and type
-maths the way it looks on paper; units are carried through every operation and results come
-out in the simplest unit. Astro, fully static, hosted on Cloudflare (free tier).
+The home page (`/`) is the notebook's cover, listing experiments. Experiment 001
+(`/experiment-001/`) is a Mathcad-style calculation pad in the browser. Click anywhere on the
+graph paper and type maths the way it looks on paper; units are carried through every
+operation and results come out in the simplest unit. Astro, fully static, hosted on
+Cloudflare (free tier).
 
 ## Run it
 
@@ -37,6 +39,8 @@ another (`kN*m`, `mm^4`, `kWh`).
 
 | Path | What |
 | --- | --- |
+| `src/pages/index.astro` | Cover page: introduction and the list of experiments |
+| `src/pages/experiment-001.astro`, `src/styles/notebook.css` | The calculation notebook page and its styles |
 | `src/lib/calc/parse.ts` | LaTeX from MathLive → expression tree (definitions, functions, d/dx, ∫, Σ) |
 | `src/lib/calc/evaluate.ts` | Evaluates with units via mathjs (real or complex); numeric derivatives, Gauss–Legendre integrals and Laplace transforms |
 | `src/lib/calc/units.ts` | Picks the simplest unit (fewest named/base units) and an engineering prefix |
