@@ -43,7 +43,7 @@ another (`kN*m`, `mm^4`, `kWh`).
 | `src/lib/sheet/plot-view.ts` | Draws plots as SVG (linear or log x) |
 | `src/lib/sheet/schematic.ts` | Schematic editor: symbols, placing, rotating, wiring, junction dots, wire hops, alignment guides |
 | `src/lib/sheet/notebook.ts` | The graph-paper sheet: regions, crosshair, dragging, saving to localStorage |
-| `src/lib/sheet/example.ts` | The worked electronics example (LED resistor, RC filter, charging curve) |
+| `src/lib/sheet/example.ts` | The worked electronics example (op-amp low-pass filter: frequency and step response) |
 
 Math editing is [MathLive](https://cortexjs.io/mathlive/) (MIT); arithmetic and units are
 [mathjs](https://mathjs.org) (Apache 2.0).
