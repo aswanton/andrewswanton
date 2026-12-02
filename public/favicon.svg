@@ -1,12 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <style>
-    .bg { fill: #1f5a5c; }
-    .r { fill: none; stroke: #f3efe4; stroke-width: 3; }
-    .d { fill: #e7774d; }
-    @media (prefers-color-scheme: dark) { .bg { fill: #f3efe4; } .r { stroke: #1f5a5c; } }
-  </style>
-  <rect class="bg" width="64" height="64" rx="14"/>
-  <ellipse class="r" cx="32" cy="36" rx="22" ry="11" opacity=".45"/>
-  <ellipse class="r" cx="32" cy="36" rx="13" ry="6.5"/>
-  <circle class="d" cx="32" cy="22" r="5"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <rect width="32" height="32" rx="5" fill="#fbfbf6"/>
+  <path d="M8 0v32M16 0v32M24 0v32M0 8h32M0 16h32M0 24h32" stroke="#3a78a8" stroke-opacity=".35" stroke-width="1"/>
+  <text x="16" y="22.5" font-family="Georgia, 'Times New Roman', serif" font-style="italic" font-size="17" text-anchor="middle" fill="#1d2226">ƒx</text>
 </svg>

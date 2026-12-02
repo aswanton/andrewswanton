@@ -1,0 +1,463 @@
+// The engineering notebook: a graph-paper sheet where you click anywhere and start typing.
+//
+// Mathcad conventions:
+//   - Click empty paper to put the red crosshair there; start typing to create a math region.
+//   - Type " to start a text region instead.
+//   - In math, : gives ≔ (define), = at the end shows the result, / makes a fraction,
+//     ^ a power, _ a subscript, * a multiplication dot.
+//   - Enter or Esc leaves the region; the crosshair drops below it.
+//   - Results are recomputed live, top to bottom. Click a result's unit to change it.
+
+import { convertLatexToMarkup, MathfieldElement } from "mathlive";
+import "mathlive/fonts.css";
+import "mathlive/static.css";
+import { evaluateSheet, type RegionOutcome } from "../calc/sheet";
+import { parseDisplayUnit } from "../calc/units";
+import { exampleSheet } from "./example";
+
+export const CELL = 20;
+const STORAGE_KEY = "notebook:sheet:v1";
+
+export interface RegionData {
+  id: string;
+  kind: "math" | "text";
+  /** Grid cells from the top-left of the paper. */
+  x: number;
+  y: number;
+  latex?: string;
+  text?: string;
+  unit?: string;
+}
+
+export interface SheetData {
+  version: 1;
+  title: { project: string; subject: string; by: string; date: string; sheet: string };
+  regions: RegionData[];
+}
+
+MathfieldElement.fontsDirectory = null; // fonts.css above supplies them
+MathfieldElement.soundsDirectory = null;
+
+const newId = () => Math.random().toString(36).slice(2, 10);
+
+function load(): SheetData {
+  try {
+    const stored = localStorage.getItem(STORAGE_KEY);
+    if (stored) {
+      const parsed = JSON.parse(stored) as SheetData;
+      if (parsed?.version === 1 && Array.isArray(parsed.regions)) return parsed;
+    }
+  } catch {
+    // Private mode or corrupt data: start from the example.
+  }
+  return exampleSheet();
+}
+
+export function mountNotebook(root: HTMLElement) {
+  const canvas = root.querySelector<HTMLElement>("[data-canvas]")!;
+  const crosshair = root.querySelector<HTMLElement>("[data-crosshair]")!;
+  const status = root.querySelector<HTMLElement>("[data-status]")!;
+  const titleInputs = root.querySelectorAll<HTMLInputElement>("[data-title]");
+  let sheet = load();
+  const elements = new Map<string, HTMLElement>();
+  let cross: { x: number; y: number } | null = null;
+  let pendingField: MathfieldElement | null = null;
+
+  // ---------------------------------------------------------------- persistence
+  let saveTimer = 0;
+  function save() {
+    window.clearTimeout(saveTimer);
+    saveTimer = window.setTimeout(() => {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(sheet));
+        status.textContent = "Saved in this browser";
+      } catch {
+        status.textContent = "Couldn't save (storage is off)";
+      }
+    }, 400);
+  }
+
+  // ---------------------------------------------------------------- title block
+  for (const input of titleInputs) {
+    const key = input.dataset.title as keyof SheetData["title"];
+    input.value = sheet.title[key] ?? "";
+    input.addEventListener("input", () => {
+      sheet.title[key] = input.value;
+      save();
+    });
+  }
+
+  // ---------------------------------------------------------------- layout helpers
+  function place(element: HTMLElement, region: RegionData) {
+    element.style.left = `${region.x * CELL}px`;
+    element.style.top = `${region.y * CELL}px`;
+  }
+
+  function growPaper() {
+    const lowest = sheet.regions.reduce((max, region) => Math.max(max, region.y), 0);
+    canvas.style.height = `${Math.max(60, lowest + 24) * CELL}px`;
+  }
+
+  function showCrosshair(x: number, y: number) {
+    cross = { x: Math.max(0, x), y: Math.max(0, y) };
+    crosshair.hidden = false;
+    crosshair.style.left = `${cross.x * CELL}px`;
+    crosshair.style.top = `${cross.y * CELL}px`;
+    canvas.focus({ preventScroll: true });
+  }
+
+  function hideCrosshair() {
+    cross = null;
+    crosshair.hidden = true;
+  }
+
+  function regionAt(x: number, y: number) {
+    return sheet.regions.find((region) => region.x === x && region.y === y);
+  }
+
+  // ---------------------------------------------------------------- evaluation
+  let pending = 0;
+  function recalculate() {
+    cancelAnimationFrame(pending);
+    pending = requestAnimationFrame(() => {
+      const outcomes = evaluateSheet(
+        sheet.regions
+          .filter((region) => region.kind === "math")
+          .map((region) => ({ id: region.id, x: region.x, y: region.y, latex: region.latex ?? "", unit: region.unit })),
+      );
+      for (const region of sheet.regions) {
+        if (region.kind !== "math") continue;
+        const element = elements.get(region.id);
+        if (element) render(element, region, outcomes.get(region.id));
+      }
+    });
+  }
+
+  function render(element: HTMLElement, region: RegionData, outcome: RegionOutcome | undefined) {
+    const result = element.querySelector<HTMLElement>("[data-result]")!;
+    const error = element.querySelector<HTMLElement>("[data-error]")!;
+    const empty = !(region.latex ?? "").trim();
+    element.classList.toggle("has-error", Boolean(outcome?.error) && !empty);
+    // While typing, only complain once you've asked for a result with "=".
+    element.classList.toggle("evaluating", /=\s*$/.test(region.latex ?? ""));
+    error.textContent = !empty && outcome?.error ? outcome.error : "";
+    result.replaceChildren();
+    if (outcome?.result) {
+      const value = document.createElement("span");
+      value.innerHTML = convertLatexToMarkup(outcome.result.numberLatex);
+      result.append(value);
+      if (outcome.result.unitLatex) {
+        const unit = document.createElement("button");
+        unit.type = "button";
+        unit.className = "unit";
+        unit.title = "Change the unit";
+        unit.innerHTML = convertLatexToMarkup(outcome.result.unitLatex);
+        unit.addEventListener("click", (event) => {
+          event.stopPropagation();
+          editUnit(element, region, outcome.result!.unitText);
+        });
+        result.append(unit);
+      }
+    }
+  }
+
+  function editUnit(element: HTMLElement, region: RegionData, current: string) {
+    const existing = element.querySelector(".unit-editor");
+    if (existing) existing.remove();
+    const form = document.createElement("form");
+    form.className = "unit-editor";
+    const input = document.createElement("input");
+    input.value = region.unit ?? current;
+    input.setAttribute("aria-label", "Display unit, e.g. kN*m, mm, kWh. Leave empty for automatic.");
+    input.placeholder = "auto";
+    const hint = document.createElement("span");
+    hint.textContent = "e.g. kN*m, mm^4, kWh · empty = auto";
+    form.append(input, hint);
+    element.append(form);
+    input.focus();
+    input.select();
+    const close = () => form.remove();
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const text = input.value.trim();
+      if (text && !parseDisplayUnit(text)) {
+        hint.textContent = "Not a unit I know";
+        return;
+      }
+      region.unit = text || undefined;
+      save();
+      recalculate();
+      close();
+    });
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") close();
+    });
+    input.addEventListener("blur", () => setTimeout(close, 150));
+  }
+
+  // ---------------------------------------------------------------- regions
+  function removeRegion(region: RegionData) {
+    sheet.regions = sheet.regions.filter((r) => r !== region);
+    elements.get(region.id)?.remove();
+    elements.delete(region.id);
+    save();
+    recalculate();
+  }
+
+  function finishRegion(region: RegionData, element: HTMLElement) {
+    const height = Math.max(1, Math.ceil(element.offsetHeight / CELL));
+    showCrosshair(region.x, region.y + height + 1);
+  }
+
+  function attachDrag(element: HTMLElement, region: RegionData) {
+    const grip = element.querySelector<HTMLElement>("[data-grip]")!;
+    grip.addEventListener("pointerdown", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      grip.setPointerCapture(event.pointerId);
+      const startX = event.clientX;
+      const startY = event.clientY;
+      const originX = region.x;
+      const originY = region.y;
+      element.classList.add("dragging");
+      const move = (moveEvent: PointerEvent) => {
+        region.x = Math.max(0, originX + Math.round((moveEvent.clientX - startX) / CELL));
+        region.y = Math.max(0, originY + Math.round((moveEvent.clientY - startY) / CELL));
+        place(element, region);
+      };
+      const up = () => {
+        element.classList.remove("dragging");
+        grip.removeEventListener("pointermove", move);
+        grip.removeEventListener("pointerup", up);
+        growPaper();
+        save();
+        recalculate();
+      };
+      grip.addEventListener("pointermove", move);
+      grip.addEventListener("pointerup", up);
+    });
+  }
+
+  function shell(region: RegionData) {
+    const element = document.createElement("div");
+    element.className = `region ${region.kind}`;
+    element.dataset.id = region.id;
+    const grip = document.createElement("span");
+    grip.className = "grip";
+    grip.dataset.grip = "";
+    grip.title = "Drag to move";
+    grip.setAttribute("aria-hidden", "true");
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "remove";
+    remove.title = "Delete region";
+    remove.setAttribute("aria-label", "Delete region");
+    remove.textContent = "×";
+    remove.addEventListener("click", (event) => {
+      event.stopPropagation();
+      removeRegion(region);
+    });
+    element.append(grip, remove);
+    place(element, region);
+    attachDrag(element, region);
+    element.addEventListener("pointerdown", (event) => event.stopPropagation());
+    return element;
+  }
+
+  function createMathElement(region: RegionData) {
+    const element = shell(region);
+    const field = new MathfieldElement();
+    field.setAttribute("math-virtual-keyboard-policy", "manual");
+    field.setAttribute("aria-label", "Math region");
+    const result = document.createElement("span");
+    result.className = "result";
+    result.dataset.result = "";
+    const error = document.createElement("div");
+    error.className = "error";
+    error.dataset.error = "";
+    error.setAttribute("role", "status");
+    element.append(field, result, error);
+
+    field.addEventListener("input", () => {
+      region.latex = field.getValue("latex");
+      save();
+      recalculate();
+    });
+    field.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === "Escape") {
+        event.preventDefault();
+        field.blur();
+        finishRegion(region, element);
+      }
+    }, { capture: true });
+    field.addEventListener("focusout", () => {
+      setTimeout(() => {
+        if (!(region.latex ?? "").trim() && document.activeElement !== field) removeRegion(region);
+      }, 0);
+    });
+    return { element, field };
+  }
+
+  function createTextElement(region: RegionData) {
+    const element = shell(region);
+    const body = document.createElement("div");
+    body.className = "text-body";
+    body.contentEditable = "plaintext-only";
+    if (body.contentEditable !== "plaintext-only") body.contentEditable = "true";
+    body.spellcheck = true;
+    body.setAttribute("role", "textbox");
+    body.setAttribute("aria-label", "Text region");
+    body.textContent = region.text ?? "";
+    element.append(body);
+    body.addEventListener("input", () => {
+      region.text = body.innerText;
+      save();
+    });
+    body.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" || (event.key === "Enter" && !event.shiftKey)) {
+        event.preventDefault();
+        body.blur();
+        finishRegion(region, element);
+      }
+    });
+    body.addEventListener("focusout", () => {
+      setTimeout(() => {
+        if (!(region.text ?? "").trim() && document.activeElement !== body) removeRegion(region);
+      }, 0);
+    });
+    return { element, body };
+  }
+
+  /** MathLive only exposes its options once the field is in the document. */
+  function configureField(field: MathfieldElement, latex: string) {
+    field.smartFence = true;
+    field.inlineShortcuts = { ...field.inlineShortcuts, ":": "\\coloneq" };
+    field.menuItems = [];
+    field.value = latex;
+  }
+
+  function mount(region: RegionData) {
+    const created = region.kind === "math" ? createMathElement(region) : createTextElement(region);
+    canvas.append(created.element);
+    elements.set(region.id, created.element);
+    if ("field" in created) configureField(created.field, region.latex ?? "");
+    return created;
+  }
+
+  function addRegion(kind: "math" | "text", x: number, y: number, initialKey?: string) {
+    // Don't stack two regions on the same cell.
+    while (regionAt(x, y)) y += 2;
+    const region: RegionData = { id: newId(), kind, x, y, latex: kind === "math" ? "" : undefined, text: kind === "text" ? "" : undefined };
+    sheet.regions.push(region);
+    const created = mount(region);
+    hideCrosshair();
+    growPaper();
+    // Focus straight away. MathLive moves focus into its field asynchronously, so until it
+    // lands, forward anything typed (fast typists) instead of dropping it.
+    if ("field" in created) {
+      const field = created.field;
+      pendingField = field;
+      field.addEventListener("focusin", () => {
+        if (pendingField === field) pendingField = null;
+      }, { once: true });
+      // Never hold on to keystrokes for long, or after the user clicks somewhere else.
+      window.setTimeout(() => {
+        if (pendingField === field) pendingField = null;
+      }, 1500);
+      field.focus();
+      if (initialKey) field.executeCommand(["typedText", initialKey, { simulateKeystroke: true }]);
+    } else {
+      created.body.focus();
+    }
+  }
+
+  function renderAll() {
+    for (const element of elements.values()) element.remove();
+    elements.clear();
+    for (const region of sheet.regions) mount(region);
+    for (const input of titleInputs) input.value = sheet.title[input.dataset.title as keyof SheetData["title"]] ?? "";
+    growPaper();
+    recalculate();
+  }
+
+  // ---------------------------------------------------------------- paper interaction
+  canvas.addEventListener("pointerdown", (event) => {
+    if (event.target !== canvas && event.target !== crosshair) return;
+    const bounds = canvas.getBoundingClientRect();
+    showCrosshair(Math.round((event.clientX - bounds.left) / CELL), Math.round((event.clientY - bounds.top) / CELL));
+    event.preventDefault();
+  });
+
+  document.addEventListener("keydown", (event) => {
+    if (!pendingField || event.target === pendingField || pendingField.contains(event.target as Node)) return;
+    if (event.metaKey || event.ctrlKey || event.altKey || event.key.length !== 1) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    pendingField.executeCommand(["typedText", event.key, { simulateKeystroke: true }]);
+    pendingField.focus();
+  }, { capture: true });
+
+  document.addEventListener("pointerdown", () => {
+    pendingField = null;
+  }, { capture: true });
+
+  canvas.addEventListener("keydown", (event) => {
+    if (!cross || event.target !== canvas) return;
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    const moves: Record<string, [number, number]> = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
+    if (moves[event.key]) {
+      event.preventDefault();
+      showCrosshair(cross.x + moves[event.key][0], cross.y + moves[event.key][1]);
+      return;
+    }
+    if (event.key === "Enter") {
+      event.preventDefault();
+      showCrosshair(cross.x, cross.y + 2);
+      return;
+    }
+    if (event.key === "Escape") {
+      hideCrosshair();
+      return;
+    }
+    if (event.key === '"') {
+      event.preventDefault();
+      addRegion("text", cross.x, cross.y);
+      return;
+    }
+    if (event.key.length === 1 && event.key !== " ") {
+      event.preventDefault();
+      addRegion("math", cross.x, cross.y, event.key);
+    }
+  });
+
+  // ---------------------------------------------------------------- toolbar
+  const insertionPoint = () => {
+    if (cross) return cross;
+    const lowest = sheet.regions.reduce((max, region) => Math.max(max, region.y), 0);
+    return { x: 2, y: sheet.regions.length ? lowest + 3 : 2 };
+  };
+  root.querySelector("[data-action=math]")?.addEventListener("click", () => {
+    const point = insertionPoint();
+    addRegion("math", point.x, point.y);
+  });
+  root.querySelector("[data-action=text]")?.addEventListener("click", () => {
+    const point = insertionPoint();
+    addRegion("text", point.x, point.y);
+  });
+  root.querySelector("[data-action=example]")?.addEventListener("click", () => {
+    if (sheet.regions.length && !confirm("Replace this sheet with the worked example?")) return;
+    sheet = exampleSheet();
+    save();
+    renderAll();
+  });
+  root.querySelector("[data-action=clear]")?.addEventListener("click", () => {
+    if (sheet.regions.length && !confirm("Clear the whole sheet? This can't be undone.")) return;
+    sheet = { version: 1, title: { project: "", subject: "", by: "", date: new Date().toISOString().slice(0, 10), sheet: "1 of 1" }, regions: [] };
+    save();
+    renderAll();
+    showCrosshair(2, 2);
+  });
+  root.querySelector("[data-action=print]")?.addEventListener("click", () => window.print());
+
+  renderAll();
+}

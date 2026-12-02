@@ -1,304 +1,546 @@
 ---
-import { getCollection } from "astro:content";
+import { convertLatexToMarkup } from "mathlive";
 import Base from "../layouts/Base.astro";
-import SiteFooter from "../components/SiteFooter.astro";
 
-const experiments = (await getCollection("experiments")).sort(
-  (a, b) => b.data.date.valueOf() - a.data.date.valueOf(),
-);
-
-const fmt = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "short", day: "numeric", timeZone: "UTC" });
-const pad = (n: number) => String(n).padStart(3, "0");
+// A taste of the notebook on the cover, typeset at build time.
+const demo = [
+  "F\\coloneq10\\,\\mathrm{kN}",
+  "A\\coloneq40\\,\\mathrm{mm}\\cdot100\\,\\mathrm{mm}",
+  "\\frac{F}{A}=2.5\\,\\mathrm{MPa}",
+].map((latex) => convertLatexToMarkup(latex));
 ---
 
 <Base
-  title="Andrew Swanton"
-  description="Andrew Swanton's notebook: small experiments in graphics, simulation and AI, written up honestly."
+  title="Engineering notebook · Andrew Swanton"
+  description="A live engineering calculation pad: write maths the way it looks on paper, with units that check themselves and simplify."
 >
-  <header class="hero">
-    <div class="stage" id="hero-stage">
-      <canvas
-        id="hero-canvas"
-        tabindex="0"
-        aria-label="A small 3D pond generated when the page loaded. Drag to look around, click the water to throw a pebble, focus and use the arrow keys to sail."
-      ></canvas>
-    </div>
+  <div class="app" data-notebook>
+    <section class="cover" aria-labelledby="cover-title">
+      <nav class="cover-nav" aria-label="Site">
+        <a href="/">Andrew Swanton</a>
+        <span>
+          <a href="#sheet">Notebook</a>
+          <a href="mailto:hello@andrewswanton.com">Email</a>
+        </span>
+      </nav>
 
-    <nav class="topbar wrap" aria-label="Main">
-      <a class="home" href="/">Andrew Swanton</a>
-      <span class="links">
-        <a href="#log">Log</a>
-        <a href="#about">About</a>
-        <a href="mailto:hello@andrewswanton.com">Email</a>
-      </span>
-    </nav>
+      <div class="cover-page">
+        <div class="area">
+          <span class="area-tab" aria-hidden="true">Area</span>
+          <h1 id="cover-title">Andrew Swanton</h1>
+          <p class="subtitle">Engineering notebook</p>
+        </div>
 
-    <div class="hero-title wrap">
-      <h1>I build things<br /><em>to see how they work.</em></h1>
-    </div>
+        <div class="intro">
+          <p class="text-region">
+            I'm an engineer, and this is my notebook: a sheet of graph paper that does the
+            arithmetic. Write the maths the way it looks on paper, with fractions, powers,
+            subscripts and Greek letters.
+          </p>
+          <p class="text-region">
+            Units come along for the ride. Add a force to a length and it stops you; divide a
+            force by an area and it hands back pascals, in the simplest unit it can find.
+          </p>
+          <div class="demo" aria-label="Example: F equals 10 kilonewtons, A equals 40 by 100 millimetres, F over A equals 2.5 megapascals">
+            {demo.map((markup) => <span class="demo-region" set:html={markup} />)}
+          </div>
+          <p class="text-region">
+            Scroll down to the sheet, click anywhere on the paper and start typing. Your work
+            stays in this browser.
+          </p>
+        </div>
 
-    <!-- Only shown if WebGL fails to start. -->
-    <p class="caption wrap mono" id="hero-caption" aria-live="polite" hidden></p>
-  </header>
-
-  <main>
-    <section id="about" class="about wrap">
-      <div class="intro">
-        <!-- TODO(Andrew): one specific sentence about your day job / field goes here. -->
-        <p class="lede">
-          I'm Andrew, an engineer. This site is my notebook. When something makes me
-          curious, I build a small version of it and write down what happened, including the
-          parts that didn't work.
-        </p>
-        <p>
-          Lately that's been graphics, simulation and AI tools. Everything here runs in your
-          browser and was built to learn something, not to ship.
-        </p>
+        <a class="start" href="#sheet">Start a calculation <span aria-hidden="true">↓</span></a>
       </div>
-
-      <aside class="now" aria-labelledby="now-title">
-        <h2 id="now-title" class="mono">Now · Nov 2026</h2>
-        <!-- TODO(Andrew): keep this short and update it every month or so. -->
-        <ul>
-          <li>Rebuilding this site so a new experiment is just one markdown file.</li>
-          <li>Picking experiment No. 002.</li>
-        </ul>
-      </aside>
     </section>
 
-    <section id="log" class="log wrap" aria-labelledby="log-title">
-      <div class="log-head">
-        <h2 id="log-title">Log</h2>
-        <p class="mono">{experiments.length} {experiments.length === 1 ? "entry" : "entries"} · newest first</p>
-      </div>
+    <header class="toolbar" id="sheet">
+      <span class="toolbar-title">Calculation sheet</span>
+      <nav class="tools" aria-label="Sheet">
+        <button type="button" data-action="math" title="New math region (or click the paper and type)">Math region</button>
+        <button type="button" data-action="text" title='New text region (or click the paper and type ")'>Text region</button>
+        <button type="button" data-action="example">Worked example</button>
+        <button type="button" data-action="clear">Clear</button>
+        <button type="button" data-action="print">Print</button>
+        <details class="help">
+          <summary>How to</summary>
+          <div class="help-panel">
+            <p><em>Click the paper</em> to drop the red cross, then just start typing.</p>
+            <table>
+              <tbody>
+                <tr><th><kbd>:</kbd></th><td>define, <span class="m">x ≔ 5 m</span></td></tr>
+                <tr><th><kbd>=</kbd></th><td>at the end, show the result</td></tr>
+                <tr><th><kbd>/</kbd></th><td>fraction</td></tr>
+                <tr><th><kbd>^</kbd> <kbd>_</kbd></th><td>power, subscript (<span class="m">I<sub>x</sub></span>)</td></tr>
+                <tr><th><kbd>*</kbd></th><td>multiply (names like <span class="m">EI</span> are one name, so write <span class="m">E·I</span>)</td></tr>
+                <tr><th><kbd>"</kbd></th><td>start a text region</td></tr>
+                <tr><th><kbd>Enter</kbd></th><td>finish the region</td></tr>
+                <tr><th>f(x) ≔ …</th><td>define a function</td></tr>
+                <tr><th>d/dx</th><td>derivative, e.g. <span class="m">d²/dx² y(x)</span></td></tr>
+                <tr><th>int, sum, sqrt</th><td>integral, sum, root</td></tr>
+                <tr><th>theta, pi</th><td>Greek letters</td></tr>
+              </tbody>
+            </table>
+            <p>Units are just names after a number: <span class="m">12 kN</span>, <span class="m">200 GPa</span>, <span class="m">8·10⁶ mm⁴</span>. Results come out in the simplest unit; click a result's unit to show it in another.</p>
+            <p>Sheets evaluate top to bottom, left to right, so define things above where you use them.</p>
+          </div>
+        </details>
+      </nav>
+    </header>
 
-      <ol class="entries">
-        {experiments.map(({ data }) => (
-          <li class="entry">
-            <div class="meta mono">
-              <span class="no">No. {pad(data.number)}</span>
-              <time datetime={data.date.toISOString()}>{fmt.format(data.date)}</time>
-              <span class={`status status-${data.status.replace(" ", "-")}`}>{data.status}</span>
-            </div>
-
-            <div class="body">
-              <h3>
-                {data.href ? <a href={data.href}>{data.title}</a> : data.title}
-              </h3>
-              <p class="summary">{data.summary}</p>
-              {data.snag && (
-                <p class="snag"><span class="mono">Snag</span> {data.snag}</p>
-              )}
-              <p class="tags mono">{data.tags.join(" · ")}</p>
-            </div>
-
-            {data.cover && (
-              <a class="cover" href={data.href ?? "#"} tabindex="-1" aria-hidden="true">
-                <img src={data.cover} alt="" width="640" height="384" loading="lazy" decoding="async" />
-              </a>
-            )}
-          </li>
-        ))}
-      </ol>
-    </section>
-  </main>
-
-  <SiteFooter />
+    <main class="desk">
+      <article class="sheet" aria-label="Calculation sheet">
+        <header class="title-block">
+          <label class="field project"><span>Project</span><input data-title="project" autocomplete="off" /></label>
+          <label class="field subject"><span>Subject</span><input data-title="subject" autocomplete="off" /></label>
+          <label class="field by"><span>By</span><input data-title="by" autocomplete="off" /></label>
+          <label class="field date"><span>Date</span><input data-title="date" autocomplete="off" /></label>
+          <label class="field sheetno"><span>Sheet</span><input data-title="sheet" autocomplete="off" /></label>
+        </header>
+        <div class="canvas" data-canvas tabindex="0" aria-label="Graph paper. Click to place the cursor, then type to add maths, or a double quote for text.">
+          <div class="crosshair" data-crosshair hidden aria-hidden="true"></div>
+        </div>
+      </article>
+      <p class="status" data-status aria-live="polite"></p>
+    </main>
+  </div>
 </Base>
 
 <script>
-  import { createWaterWorld } from "../lib/water/world";
-
-  const stage = document.querySelector<HTMLElement>("#hero-stage")!;
-  const canvas = document.querySelector<HTMLCanvasElement>("#hero-canvas")!;
-  const caption = document.querySelector<HTMLElement>("#hero-caption")!;
-  const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-
-  const world = createWaterWorld({
-    canvas,
-    stage,
-    lite: true,
-    autoOrbit: !reduceMotion,
-    onUnsupported: () => {
-      stage.classList.add("no-webgl");
-      caption.textContent = "Your browser didn't start WebGL, so the live pond is off. The log below still works.";
-      caption.hidden = false;
-    },
-  });
-
-  if (world) {
-    stage.classList.add("ready");
-    window.addEventListener("pagehide", () => world.dispose(), { once: true });
-  }
+  import { mountNotebook } from "../lib/sheet/notebook";
+  mountNotebook(document.querySelector<HTMLElement>("[data-notebook]")!);
 </script>
 
-<style>
-  /* ---------- Hero: the live pond is the first thing you see ---------- */
-  .hero {
+<style is:global>
+  /* ---------- Graph paper, shared by the cover and the sheet ---------- */
+  .cover, .canvas {
+    background-color: var(--paper);
+    background-image:
+      linear-gradient(var(--grid-major) 1px, transparent 1px),
+      linear-gradient(90deg, var(--grid-major) 1px, transparent 1px),
+      linear-gradient(var(--grid-minor) 1px, transparent 1px),
+      linear-gradient(90deg, var(--grid-minor) 1px, transparent 1px);
+    background-size: 100px 100px, 100px 100px, 20px 20px, 20px 20px;
+    background-position: -1px -1px;
+  }
+
+  /* ---------- Cover ---------- */
+  .cover {
     position: relative;
-    height: clamp(480px, 86svh, 860px);
-    color: #fbf8ef;
-    overflow: hidden;
-    background: #2c4a55;
+    min-height: min(92svh, 900px);
+    color: var(--paper-ink);
+    border-bottom: 2px solid var(--rule);
   }
-  .stage {
-    position: absolute;
-    inset: 0;
-    background: linear-gradient(180deg, #607f99 0%, #a9c2c8 40%, #82937a 70%, #344b3b 100%);
-    opacity: 0;
-    transition: opacity 1.2s ease;
-  }
-  .stage.ready, .stage.no-webgl { opacity: 1; }
-  canvas {
-    display: block;
-    width: 100%;
-    height: 100%;
-    cursor: grab;
-    touch-action: pan-y;
-  }
-  .hero::after {
-    /* Scrims keep the type readable whatever the camera is looking at. */
-    content: "";
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-    background:
-      linear-gradient(180deg, rgba(12, 22, 26, 0.55) 0%, rgba(12, 22, 26, 0) 34%),
-      linear-gradient(0deg, rgba(12, 22, 26, 0.6) 0%, rgba(12, 22, 26, 0) 22%);
-  }
-  .topbar, .hero-title, .caption { position: absolute; left: 0; right: 0; z-index: 1; }
-  .topbar {
-    top: 0;
+  .cover-nav {
     display: flex;
     justify-content: space-between;
-    align-items: baseline;
-    padding-top: 22px;
-    font-size: 0.95rem;
+    gap: 16px;
+    max-width: 880px;
+    margin: 0 auto;
+    padding: 18px 16px 0;
+    font-size: 18px;
   }
-  .topbar a { text-decoration: none; }
-  .topbar a:hover { color: #ffd2b8; }
-  .home { font-weight: 600; }
-  .links { display: flex; gap: 22px; }
-  .hero-title {
-    top: clamp(72px, 12vh, 120px);
-    pointer-events: none;
+  .cover-nav span { display: flex; gap: 22px; }
+  .cover a { color: var(--paper-ink); text-decoration: none; }
+  .cover-nav a:hover, .start:hover { text-decoration: underline; text-decoration-color: var(--pencil); }
+  .cover-page {
+    max-width: 880px;
+    margin: 0 auto;
+    padding: clamp(40px, 9vh, 100px) 16px 60px;
+  }
+
+  /* Mathcad's collapsible "Area": a dashed frame with a small blue tab. */
+  .area {
+    position: relative;
+    display: inline-block;
+    padding: 26px 34px 20px 28px;
+    border-top: 1px dashed var(--pencil);
+    border-bottom: 1px dashed var(--pencil);
+  }
+  .area-tab {
+    position: absolute;
+    left: 0;
+    top: -1px;
+    transform: translateY(-100%);
+    padding: 0 2px 1px;
+    color: var(--pencil);
+    font-size: 12px;
+    text-decoration: underline;
   }
   h1 {
-    font-size: clamp(2.6rem, 7.2vw, 6rem);
-    line-height: 0.98;
-    text-shadow: 0 2px 30px rgba(10, 20, 24, 0.35);
-    max-width: 14ch;
-  }
-  h1 em { font-style: italic; color: #ffe2cf; }
-  .caption {
-    bottom: 0;
     margin: 0;
-    padding-bottom: 18px;
+    font-size: clamp(44px, 8vw, 76px);
+    font-weight: 400;
+    line-height: 1.02;
+    letter-spacing: -0.01em;
+  }
+  .subtitle {
+    margin: 10px 0 0;
+    font-size: clamp(22px, 3.4vw, 30px);
+    font-style: italic;
+    color: var(--pencil);
+  }
+
+  .intro {
+    display: grid;
+    gap: 22px;
+    max-width: 640px;
+    margin-top: 48px;
+  }
+  /* Text set like a Mathcad text region: serif, with a dashed box on hover. */
+  .text-region {
+    margin: 0;
+    padding: 4px 8px;
+    border: 1px dashed transparent;
+    font-size: 21px;
+    line-height: 1.45;
+  }
+  .text-region:hover { border-color: rgba(58, 120, 168, 0.45); }
+  .demo {
     display: flex;
-    justify-content: space-between;
-    gap: 6px 24px;
     flex-wrap: wrap;
-    color: rgba(251, 248, 239, 0.88);
+    gap: 14px 40px;
+    padding: 2px 8px;
+    font-size: 22px;
+  }
+  .demo-region { padding: 2px 6px; border: 1px dashed rgba(58, 120, 168, 0.45); }
+  .start {
+    display: inline-flex;
+    gap: 10px;
+    margin: 52px 0 0 8px;
+    font-size: 21px;
+    font-style: italic;
+    color: var(--red) !important;
+  }
+
+  /* ---------- Toolbar ---------- */
+  .toolbar {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 20px;
+    padding: 10px 16px;
+    background: color-mix(in srgb, var(--desk) 94%, transparent);
+    backdrop-filter: blur(6px);
+    border-bottom: 1px solid color-mix(in srgb, var(--desk-ink) 12%, transparent);
+    scroll-margin-top: 0;
+  }
+  .toolbar-title { font-size: 19px; font-style: italic; }
+  .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .tools button, .help summary {
+    padding: 4px 11px;
+    border: 1px solid color-mix(in srgb, var(--desk-ink) 22%, transparent);
+    border-radius: 3px;
+    background: transparent;
+    color: var(--desk-ink);
+    font-family: var(--serif);
+    font-size: 16px;
+    cursor: pointer;
+    list-style: none;
+  }
+  .tools button:hover, .help summary:hover { background: color-mix(in srgb, var(--desk-ink) 8%, transparent); }
+  .tools button:focus-visible, .help summary:focus-visible, .cover a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .help { position: relative; }
+  .help summary::-webkit-details-marker { display: none; }
+  .help-panel {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 8px);
+    width: min(400px, calc(100vw - 32px));
+    padding: 16px 18px;
+    background: var(--paper);
+    color: var(--paper-ink);
+    border: 1px dashed var(--pencil);
+    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.18);
+    font-size: 16px;
+  }
+  .help-panel p { margin: 0 0 10px; }
+  .help-panel p:last-child { margin-bottom: 0; }
+  .help-panel table { border-collapse: collapse; margin: 6px 0 12px; width: 100%; }
+  .help-panel th { text-align: left; padding: 3px 10px 3px 0; font-weight: 400; white-space: nowrap; vertical-align: top; }
+  .help-panel td { padding: 3px 0; }
+  .help-panel .m { font-style: italic; }
+  kbd {
+    display: inline-block;
+    min-width: 1.6em;
+    padding: 0 5px;
+    border: 1px solid rgba(0, 0, 0, 0.25);
+    border-bottom-width: 2px;
+    border-radius: 3px;
+    font-family: var(--serif);
+    font-size: 15px;
+    text-align: center;
+    background: #fff;
+  }
+
+  /* ---------- The sheet ---------- */
+  .desk {
+    padding: 28px 16px 60px;
+    overflow-x: auto;
+  }
+  .sheet {
+    position: relative;
+    width: 880px;
+    margin: 0 auto;
+    background: var(--paper);
+    color: var(--paper-ink);
+    border-radius: 2px;
+    box-shadow:
+      0 1px 0 rgba(0, 0, 0, 0.04),
+      0 18px 40px -18px rgba(30, 25, 10, 0.35),
+      0 0 0 1px rgba(0, 0, 0, 0.05);
+  }
+  /* Spiral-bound edge */
+  .sheet::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: -11px;
+    width: 22px;
+    background: radial-gradient(circle at 11px 12px, var(--desk) 5px, transparent 5.5px) 0 0 / 22px 28px repeat-y;
     pointer-events: none;
   }
-  .caption[hidden] { display: none; }
 
-  /* ---------- About + Now ---------- */
-  .about {
+  .title-block {
     display: grid;
-    grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
-    gap: 48px;
-    padding-top: 88px;
+    grid-template-columns: 2fr 1fr 1fr;
+    grid-template-areas: "project by date" "subject subject sheetno";
+    border-bottom: 2px solid var(--rule);
+    margin-left: 40px;
   }
-  .lede {
-    margin: 0 0 20px;
-    font-family: var(--serif);
-    font-size: clamp(1.7rem, 3.2vw, 2.4rem);
-    line-height: 1.18;
-  }
-  .intro p:not(.lede) { margin: 0; max-width: 52ch; color: var(--ink-soft); }
-  .now {
-    align-self: start;
-    padding: 20px 22px;
-    border: 1px solid var(--rule);
-    border-radius: 2px;
-    background: var(--paper-2);
-  }
-  .now h2 { margin-bottom: 10px; font-family: var(--mono); font-size: 0.78rem; }
-  .now ul { margin: 0; padding-left: 1.1em; color: var(--ink-soft); font-size: 0.95rem; }
-  .now li + li { margin-top: 6px; }
-  .now li::marker { color: var(--buoy); }
-
-  /* ---------- Log ---------- */
-  .log { padding-top: 104px; }
-  .log-head {
+  .field {
     display: flex;
-    justify-content: space-between;
-    align-items: baseline;
-    gap: 16px;
-    padding-bottom: 14px;
-    border-bottom: 1px solid var(--ink);
+    flex-direction: column;
+    padding: 6px 12px 4px;
+    border-left: 1px solid var(--grid-major);
+    border-bottom: 1px solid var(--grid-major);
   }
-  .log-head h2 { font-size: clamp(2.6rem, 6vw, 4rem); }
-  .log-head p { margin: 0; }
-  .entries { list-style: none; margin: 0; padding: 0; }
-  .entry {
-    display: grid;
-    grid-template-columns: 150px minmax(0, 1fr) minmax(0, 340px);
-    gap: 32px;
-    padding: 32px 0;
-    border-bottom: 1px solid var(--rule);
+  .field span {
+    font-size: 13px;
+    font-variant: small-caps;
+    letter-spacing: 0.04em;
+    color: var(--pencil);
   }
-  .meta { display: flex; flex-direction: column; gap: 4px; }
-  .no { color: var(--ink); }
-  .status::before {
-    content: "";
-    display: inline-block;
-    width: 7px;
-    height: 7px;
-    margin-right: 7px;
-    border-radius: 50%;
-    background: var(--ink-faint);
-    vertical-align: 1px;
+  .field input {
+    border: 0;
+    padding: 2px 0;
+    background: transparent;
+    color: var(--paper-ink);
+    font-family: var(--serif);
+    font-size: 17px;
+    outline: none;
+    min-width: 0;
   }
-  .status-live::before { background: var(--moss); box-shadow: 0 0 0 3px color-mix(in srgb, var(--moss) 25%, transparent); }
-  .status-in-progress::before { background: var(--buoy); }
-  h3 { font-size: clamp(1.9rem, 3.4vw, 2.6rem); margin-bottom: 12px; }
-  h3 a { text-decoration: none; }
-  h3 a:hover { text-decoration: underline; }
-  .summary { margin: 0 0 14px; max-width: 56ch; color: var(--ink-soft); }
-  .snag {
-    margin: 0 0 14px;
-    max-width: 56ch;
-    padding-left: 14px;
-    border-left: 2px solid var(--buoy);
-    font-size: 0.95rem;
-    font-style: italic;
-    color: var(--ink-soft);
-  }
-  .snag .mono { font-style: normal; color: var(--buoy); margin-right: 4px; }
-  .tags { margin: 0; }
-  .cover { display: block; align-self: start; }
-  .cover img {
-    display: block;
-    width: 100%;
-    height: auto;
-    aspect-ratio: 16 / 10;
-    object-fit: cover;
-    border-radius: 2px;
-    filter: saturate(0.9);
-    transition: filter 0.2s, transform 0.2s;
-  }
-  .cover:hover img { filter: saturate(1.05); transform: translateY(-2px); }
+  .field input:focus { box-shadow: 0 1px 0 var(--accent); }
+  .project { grid-area: project; }
+  .subject { grid-area: subject; }
+  .by { grid-area: by; }
+  .date { grid-area: date; }
+  .sheetno { grid-area: sheetno; }
 
-  @media (max-width: 860px) {
-    .about { grid-template-columns: 1fr; gap: 32px; padding-top: 64px; }
-    .entry { grid-template-columns: 1fr; gap: 14px; }
-    .meta { flex-direction: row; flex-wrap: wrap; gap: 4px 16px; }
-    .cover { order: -1; }
-    .log { padding-top: 72px; }
+  .canvas {
+    position: relative;
+    min-height: 1200px;
+    margin-left: 40px;
+    background-color: var(--paper);
+    background-image:
+      linear-gradient(var(--grid-major) 1px, transparent 1px),
+      linear-gradient(90deg, var(--grid-major) 1px, transparent 1px),
+      linear-gradient(var(--grid-minor) 1px, transparent 1px),
+      linear-gradient(90deg, var(--grid-minor) 1px, transparent 1px);
+    background-size: 100px 100px, 100px 100px, 20px 20px, 20px 20px;
+    background-position: -1px -1px;
+    outline: none;
+    cursor: crosshair;
   }
-  @media (max-width: 520px) {
-    .links { gap: 14px; }
+  /* Margin rule */
+  .sheet .canvas::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: -40px;
+    width: 40px;
+    border-right: 1.5px solid rgba(194, 65, 45, 0.45);
+    background: var(--paper);
+  }
+
+  .crosshair {
+    position: absolute;
+    width: 20px;
+    height: 20px;
+    margin: -10px 0 0 -10px;
+    pointer-events: none;
+    z-index: 5;
+  }
+  .crosshair::before, .crosshair::after {
+    content: "";
+    position: absolute;
+    background: var(--red);
+  }
+  .crosshair::before { left: 9px; top: 0; width: 2px; height: 20px; }
+  .crosshair::after { top: 9px; left: 0; height: 2px; width: 20px; }
+  .canvas:focus .crosshair { animation: blink 1.1s steps(2, start) infinite; }
+  @keyframes blink { to { opacity: 0.35; } }
+
+  /* ---------- Regions ---------- */
+  .region {
+    position: absolute;
+    display: flex;
+    align-items: center;
+    min-height: 30px;
+    padding: 2px 6px;
+    margin-top: -15px;
+    border: 1px dashed transparent;
+    border-radius: 2px;
+    cursor: text;
+  }
+  .region:hover, .region:focus-within { border-color: rgba(58, 120, 168, 0.55); background: rgba(251, 251, 246, 0.6); }
+  .region.dragging { border-style: solid; opacity: 0.85; }
+  .grip {
+    position: absolute;
+    left: -9px;
+    top: 50%;
+    width: 8px;
+    height: 20px;
+    margin-top: -10px;
+    border-radius: 2px;
+    background: radial-gradient(circle, rgba(58, 120, 168, 0.7) 1.2px, transparent 1.5px) 0 0 / 4px 5px;
+    cursor: grab;
+    opacity: 0;
+    touch-action: none;
+  }
+  .region:hover .grip, .region:focus-within .grip { opacity: 1; }
+  .remove {
+    position: absolute;
+    right: -10px;
+    top: -10px;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: var(--paper-ink);
+    color: var(--paper);
+    font-size: 13px;
+    line-height: 18px;
+    cursor: pointer;
+    opacity: 0;
+  }
+  .region:hover .remove, .region:focus-within .remove { opacity: 0.75; }
+  .remove:hover { opacity: 1 !important; }
+
+  .region math-field {
+    display: inline-block;
+    min-width: 24px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--paper-ink);
+    font-size: 21px;
+    outline: none;
+    --caret-color: var(--red);
+    --selection-background-color: rgba(58, 120, 168, 0.25);
+    --contains-highlight-background-color: transparent;
+    --placeholder-color: var(--pencil);
+  }
+  .region math-field::part(menu-toggle),
+  .region math-field::part(virtual-keyboard-toggle) { display: none; }
+  .region math-field::part(container) { padding: 0; }
+  .region math-field::part(content) { padding: 2px 0; }
+
+  .result { display: inline-flex; align-items: baseline; gap: 5px; font-size: 21px; color: var(--paper-ink); }
+  .result:empty { display: none; }
+  .result > span { padding-left: 4px; }
+  .unit {
+    padding: 0 3px;
+    border: 0;
+    border-bottom: 1px dotted rgba(58, 120, 168, 0.7);
+    border-radius: 2px;
+    background: transparent;
+    color: inherit;
+    font-size: inherit;
+    cursor: pointer;
+  }
+  .unit:hover { background: rgba(58, 120, 168, 0.12); }
+
+  .region.has-error math-field { text-decoration: underline wavy var(--red); text-decoration-skip-ink: none; }
+  .region.has-error { border-color: rgba(194, 65, 45, 0.6); }
+  .error {
+    position: absolute;
+    left: 6px;
+    top: 100%;
+    margin-top: 2px;
+    padding: 2px 6px;
+    border-radius: 3px;
+    background: var(--red);
+    color: #fff;
+    font-size: 14px;
+    white-space: nowrap;
+    z-index: 4;
+    pointer-events: none;
+  }
+  .error:empty { display: none; }
+  .region:focus-within:not(.evaluating) .error { display: none; }
+  .region.has-error:focus-within:not(.evaluating) { border-color: rgba(58, 120, 168, 0.55); }
+  .region.has-error:focus-within:not(.evaluating) math-field { text-decoration: none; }
+  .region:not(:hover):not(:focus-within) .error { opacity: 0.85; }
+
+  .region.text .text-body {
+    min-width: 30px;
+    padding: 2px 0;
+    font-family: var(--serif);
+    font-size: 21px;
+    line-height: 1.3;
+    color: var(--paper-ink);
+    white-space: pre;
+    outline: none;
+  }
+
+  .unit-editor {
+    position: absolute;
+    left: 100%;
+    top: 50%;
+    z-index: 10;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    margin: -18px 0 0 8px;
+    padding: 6px 8px;
+    border-radius: 6px;
+    background: var(--paper-ink);
+    color: var(--paper);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+  }
+  .unit-editor input {
+    width: 130px;
+    padding: 3px 6px;
+    border: 0;
+    border-radius: 3px;
+    font-family: var(--serif);
+    font-size: 15px;
+  }
+  .unit-editor span { font-size: 13px; opacity: 0.8; white-space: nowrap; }
+
+  .status {
+    width: 880px;
+    margin: 10px auto 0;
+    color: var(--desk-faint);
+    font-size: 15px;
+    font-style: italic;
+    text-align: right;
+  }
+
+  @media print {
+    .cover, .toolbar, .status, .grip, .remove, .crosshair { display: none !important; }
+    body, .desk { background: #fff; padding: 0; }
+    .sheet { box-shadow: none; }
+    .sheet::before { display: none; }
+    .region { border-color: transparent !important; }
   }
 </style>

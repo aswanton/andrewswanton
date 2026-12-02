@@ -1,21 +1,15 @@
 ---
-import "@fontsource/instrument-serif/400.css";
-import "@fontsource/instrument-serif/400-italic.css";
-import "@fontsource-variable/instrument-sans";
-import "@fontsource-variable/jetbrains-mono";
+import "mathlive/fonts.css";
 import "../styles/global.css";
 
 interface Props {
   title: string;
   description: string;
-  /** Path to a preview image in /public. */
-  image?: string;
 }
 
-const { title, description, image = "/images/og.jpg" } = Astro.props;
+const { title, description } = Astro.props;
 const site = Astro.site ?? new URL("https://andrewswanton.com");
 const canonical = new URL(Astro.url.pathname, site);
-const imageUrl = new URL(image, site);
 ---
 
 <!doctype html>
@@ -27,14 +21,13 @@ const imageUrl = new URL(image, site);
     <meta name="description" content={description} />
     <link rel="canonical" href={canonical} />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-    <meta name="theme-color" content="#f3efe4" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#121715" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#e7e3d8" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#1c1f22" media="(prefers-color-scheme: dark)" />
     <meta property="og:type" content="website" />
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
     <meta property="og:url" content={canonical} />
-    <meta property="og:image" content={imageUrl} />
-    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:card" content="summary" />
   </head>
   <body>
     <slot />

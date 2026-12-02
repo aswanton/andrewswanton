@@ -1,6 +1,8 @@
-# andrewswanton.com
+# andrewswanton.com — engineering notebook (experiment)
 
-Personal notebook site. Astro, fully static, hosted on Cloudflare Pages (free tier).
+A Mathcad-style calculation pad in the browser. Click anywhere on the graph paper and type
+maths the way it looks on paper; units are carried through every operation and results come
+out in the simplest unit. Astro, fully static, hosted on Cloudflare (free tier).
 
 ## Run it
 
@@ -10,35 +12,37 @@ npx astro dev --background   # http://localhost:4321
 npm run build                # outputs ./dist
 ```
 
-## Adding an experiment
+## Writing on the sheet
 
-1. Add `src/content/experiments/<slug>.md` with the frontmatter defined in
-   `src/content.config.ts` (`number`, `title`, `date`, `summary`, `status`, `tags`,
-   optional `href`, `cover`, `snag`). The markdown body is the write-up.
-2. It appears in the homepage log automatically, newest first.
-3. If it has an interactive page, create `src/pages/projects/<slug>.astro`. Use
-   `src/pages/projects/water.astro` as the template: it renders the write-up with
-   `getEntry` + `render`.
-4. Put a 16:10 cover image in `public/images/` (about 640px wide, JPEG).
+| Type | Gets you |
+| --- | --- |
+| `:` | define, `L ≔ 6 m` |
+| `=` at the end | show the result |
+| `/` `^` `_` `*` | fraction, power, subscript, multiply |
+| `"` on empty paper | a text region |
+| `f(x) ≔ …` | a function |
+| `d/dx`, `int`, `sum`, `sqrt` | derivative, integral, sum, root |
 
-## Layout
+Names are letter runs with an optional subscript (`M_1`, `I_x`, `θ_1`), so `EI` is one name
+and multiplication is explicit (`E·I`), as in Mathcad. A name that isn't defined and is a unit
+(`kN`, `mm`, `GPa`, `ft`, `psi`, …) is the unit. Click a result's unit to display it in
+another (`kN*m`, `mm^4`, `kWh`).
+
+## How it works
 
 | Path | What |
 | --- | --- |
-| `src/layouts/Base.astro` | `<head>`, fonts, Open Graph tags |
-| `src/styles/global.css` | Colour tokens (light and dark), type, prose |
-| `src/lib/water/world.ts` | The pond scene. `lite: true` skips the large assets (homepage hero) |
-| `src/lib/water/ripples.ts` | Dispersive ripples (Cauchy–Poisson, capillary-gravity waves) splatted into a height texture |
-| `src/lib/water/surface.ts` | Water shading: Fresnel, planar reflection, depth-based refraction and absorption, sun glints |
-| `src/lib/water/splash.ts` | Thrown pebble: crown, droplets, Worthington jet, sinking stone |
-| `src/lib/water/models.ts` | Lofted pond yacht and mallard |
-| `public/assets/polyhaven/` | CC0 models (meshopt + WebP compressed `.glb`) and HDR sky |
+| `src/lib/calc/parse.ts` | LaTeX from MathLive → expression tree (definitions, functions, d/dx, ∫, Σ) |
+| `src/lib/calc/evaluate.ts` | Evaluates with units via mathjs; numeric derivatives and Gauss–Legendre integrals |
+| `src/lib/calc/units.ts` | Picks the simplest unit (fewest named/base units) and an engineering prefix |
+| `src/lib/calc/sheet.ts` | Runs regions top to bottom, left to right |
+| `src/lib/sheet/notebook.ts` | The graph-paper sheet: regions, crosshair, dragging, saving to localStorage |
+| `src/lib/sheet/example.ts` | The worked beam example |
 
-## Cloudflare Pages limits
+Math editing is [MathLive](https://cortexjs.io/mathlive/) (MIT); arithmetic and units are
+[mathjs](https://mathjs.org) (Apache 2.0).
 
-Keep it static: no SSR adapter, no Pages Functions. The free tier allows 500 builds a
-month, 20,000 files and 25 MiB per file. To shrink a new model:
+## Cloudflare
 
-```sh
-npx @gltf-transform/cli optimize in.gltf out.glb --compress meshopt --texture-compress webp --texture-size 1024 --simplify false
-```
+Deployed as a Worker serving static assets (`wrangler.jsonc`). Keep it static: no SSR
+adapter, no Functions. Free tier: 500 builds a month, 20,000 files, 25 MiB per file.
