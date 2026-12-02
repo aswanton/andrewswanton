@@ -15,7 +15,7 @@ import "mathlive/static.css";
 import type { PlotSpec } from "../calc/plot";
 import { evaluateSheet, type RegionOutcome } from "../calc/sheet";
 import { parseDisplayUnit } from "../calc/units";
-import { exampleSheet } from "./example";
+import { EXAMPLE_REVISION, exampleSheet } from "./example";
 import { KEYPAD_LAYOUTS } from "./keypad";
 import { drawPlot, PLOT_HEIGHT, PLOT_WIDTH, traceColour } from "./plot-view";
 import { createSchematicEditor, type SchematicData } from "./schematic";
@@ -40,6 +40,8 @@ export interface SheetData {
   version: 1;
   title: { project: string; subject: string; by: string; date: string; sheet: string };
   regions: RegionData[];
+  /** Set while the sheet is an untouched copy of the worked example (its revision). */
+  example?: number;
 }
 
 MathfieldElement.fontsDirectory = null; // fonts.css above supplies them
@@ -53,12 +55,22 @@ if (TOUCH && typeof window !== "undefined" && window.mathVirtualKeyboard) {
 
 const newId = () => Math.random().toString(36).slice(2, 10);
 
+/**
+ * An untouched copy of an older worked example is swapped for the current one, so a returning
+ * visitor sees the new example. Sheets saved before the revision flag existed count as the old
+ * example while every region still carries the example's ids.
+ */
+function isStaleExample(sheet: SheetData) {
+  if (sheet.example !== undefined) return sheet.example < EXAMPLE_REVISION;
+  return sheet.title?.project === "Status LED and input filter" && sheet.regions.every((region) => region.id.startsWith("ex"));
+}
+
 function load(): SheetData {
   try {
     const stored = localStorage.getItem(STORAGE_KEY);
     if (stored) {
       const parsed = JSON.parse(stored) as SheetData;
-      if (parsed?.version === 1 && Array.isArray(parsed.regions)) return parsed;
+      if (parsed?.version === 1 && Array.isArray(parsed.regions) && !isStaleExample(parsed)) return parsed;
     }
   } catch {
     // Private mode or corrupt data: start from the example.
@@ -101,7 +113,8 @@ export function mountNotebook(root: HTMLElement) {
 
   // ---------------------------------------------------------------- persistence
   let saveTimer = 0;
-  function save() {
+  function save(edited = true) {
+    if (edited) delete sheet.example;
     window.clearTimeout(saveTimer);
     saveTimer = window.setTimeout(() => {
       try {
@@ -798,7 +811,7 @@ export function mountNotebook(root: HTMLElement) {
   root.querySelector("[data-action=example]")?.addEventListener("click", () => {
     if (sheet.regions.length && !confirm("Replace this sheet with the worked example?")) return;
     sheet = exampleSheet();
-    save();
+    save(false);
     renderAll();
   });
   root.querySelector("[data-action=clear]")?.addEventListener("click", () => {

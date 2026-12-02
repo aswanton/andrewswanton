@@ -24,6 +24,9 @@ const activeLowPass = (): SchematicData => ({
   ],
 });
 
+/** Bump when the example changes, so untouched copies saved in browsers get replaced. */
+export const EXAMPLE_REVISION = 2;
+
 /**
  * A worked electronics example: an inverting op-amp low-pass filter, its frequency response
  * and its step response (checked with a derivative and an integral).
@@ -37,6 +40,7 @@ export function exampleSheet(): SheetData {
   const schematic = (x: number, y: number, data: SchematicData) => ({ id: `ex${id++}`, kind: "schematic" as const, x, y, schematic: data });
   const sheet: SheetData = {
     version: 1,
+    example: EXAMPLE_REVISION,
     title: {
       project: "Active filter",
       subject: "Inverting op-amp low-pass: response and step",
