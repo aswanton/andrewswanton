@@ -1,4 +1,4 @@
-// Experiment 002: an endless procedurally generated world. Streams terrain chunks from
+// Experiment 003: an endless procedurally generated world. Streams terrain chunks from
 // workers around the viewer, with plants, water, wildlife, sky and weather.
 import * as THREE from "three";
 import { createAtmosphere, type WeatherName } from "./atmosphere";

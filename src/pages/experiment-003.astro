@@ -1,0 +1,289 @@
+---
+import Base from "../layouts/Base.astro";
+---
+
+<Base
+  title="Experiment 003: Procedural world · Andrew Swanton"
+  description="An endless 3D world generated in the browser: oceans, rivers and ponds, ten biomes with their own plants and wildlife, a day and night cycle and changing weather."
+>
+  <div class="world-app">
+    <header class="world-bar">
+      <span class="bar-title"><a class="home" href="/" aria-label="Back to Andrew Swanton">←</a> <span class="label">Experiment 003</span></span>
+      <nav class="bar-tools" aria-label="World">
+        <button type="button" data-action="weather" title="Change the weather">Weather</button>
+        <button type="button" data-action="time" title="Skip ahead three hours">+3 h</button>
+        <button type="button" data-action="fly" title="Fly up for a view (F)" aria-pressed="false">Fly</button>
+        <button type="button" data-action="new" title="Generate a different world">New world</button>
+        <details class="help">
+          <summary>How to</summary>
+          <div class="help-panel">
+            <table>
+              <tbody>
+                <tr><th><kbd>↑</kbd> <kbd>↓</kbd></th><td>walk forward, back</td></tr>
+                <tr><th><kbd>←</kbd> <kbd>→</kbd></th><td>turn</td></tr>
+                <tr><th><kbd>Shift</kbd></th><td>travel fast</td></tr>
+                <tr><th><kbd>A</kbd> <kbd>D</kbd></th><td>step sideways (<kbd>W</kbd> <kbd>S</kbd> work too)</td></tr>
+                <tr><th><kbd>Space</kbd></th><td>jump</td></tr>
+                <tr><th><kbd>F</kbd></th><td>fly up for a view, and back down</td></tr>
+                <tr><th><kbd>M</kbd></th><td>show or hide the map</td></tr>
+                <tr><th>Drag</th><td>look around</td></tr>
+              </tbody>
+            </table>
+            <p>Every world is generated from its seed: the same link always gives the same land. Weather and time of day keep changing on their own.</p>
+          </div>
+        </details>
+      </nav>
+    </header>
+
+    <main class="stage" id="stage">
+      <canvas
+        id="world"
+        tabindex="0"
+        aria-label="A procedurally generated 3D landscape. Use the arrow keys to walk and turn, and drag to look around."
+      ></canvas>
+
+      <div class="hud" aria-live="polite">
+        <p class="hud-place" id="hud-place">&nbsp;</p>
+        <p class="hud-line" id="hud-line">&nbsp;</p>
+        <p class="hud-animals" id="hud-animals"></p>
+      </div>
+
+      <canvas class="minimap" id="minimap" width="300" height="300" aria-label="Map of the area around you"></canvas>
+
+      <p class="hud-coords" id="hud-coords"></p>
+
+      <div class="pad" aria-label="Movement">
+        <button type="button" data-key="forward" aria-label="Forward">▲</button>
+        <button type="button" data-key="left" aria-label="Turn left">◀</button>
+        <button type="button" data-key="fast" aria-label="Travel fast" class="fast">»</button>
+        <button type="button" data-key="right" aria-label="Turn right">▶</button>
+        <button type="button" data-key="back" aria-label="Back">▼</button>
+      </div>
+
+      <div class="loading" id="loading">
+        <p class="loading-title">Experiment 003</p>
+        <p class="loading-text" id="loading-text">Generating the world…</p>
+      </div>
+    </main>
+  </div>
+</Base>
+
+<script>
+  import { createWorld } from "../lib/world/world";
+
+  const params = new URLSearchParams(location.search);
+  let seed = Number.parseInt(params.get("seed") ?? "", 10);
+  if (!Number.isFinite(seed)) {
+    seed = Math.floor(Math.random() * 1e9);
+    params.set("seed", String(seed));
+    history.replaceState(null, "", `${location.pathname}?${params}`);
+  }
+
+  const canvas = document.querySelector<HTMLCanvasElement>("#world")!;
+  const stage = document.querySelector<HTMLElement>("#stage")!;
+  const place = document.querySelector<HTMLElement>("#hud-place")!;
+  const line = document.querySelector<HTMLElement>("#hud-line")!;
+  const animals = document.querySelector<HTMLElement>("#hud-animals")!;
+  const coords = document.querySelector<HTMLElement>("#hud-coords")!;
+  const loading = document.querySelector<HTMLElement>("#loading")!;
+  const loadingText = document.querySelector<HTMLElement>("#loading-text")!;
+  const flyButton = document.querySelector<HTMLButtonElement>('[data-action="fly"]')!;
+  const compass = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+
+  const world = createWorld({
+    canvas,
+    stage,
+    seed,
+    map: document.querySelector<HTMLCanvasElement>("#minimap")!,
+    onReady() {
+      loading.classList.add("done");
+      canvas.focus({ preventScroll: true });
+    },
+    onHud(hud) {
+      place.textContent = hud.mode === "swimming" ? `${hud.biome} · swimming` : hud.biome;
+      line.textContent = `${hud.weather} · ${hud.time} · ${hud.temperature} °C · wind ${hud.wind} km/h`;
+      animals.textContent = hud.wildlife.length ? `Nearby: ${hud.wildlife.join(", ")}` : "";
+      coords.textContent = `${compass[Math.round(hud.heading / 45) % 8]} · ${hud.elevation} m · ${hud.x}, ${hud.z} · seed ${seed}`;
+      flyButton.setAttribute("aria-pressed", String(hud.mode === "flying"));
+      if (hud.loading > 0) loadingText.textContent = `Generating the world… ${Math.round((1 - hud.loading) * 100)}%`;
+    },
+  });
+
+  if (!world) {
+    loadingText.textContent = "This browser couldn't start WebGL, which the world needs.";
+  } else {
+    document.querySelector('[data-action="weather"]')!.addEventListener("click", () => world.cycleWeather());
+    document.querySelector('[data-action="time"]')!.addEventListener("click", () => world.advanceTime(3));
+    flyButton.addEventListener("click", () => world.toggleFly());
+    document.querySelector('[data-action="new"]')!.addEventListener("click", () => {
+      location.search = `?seed=${Math.floor(Math.random() * 1e9)}`;
+    });
+    // Buttons shouldn't keep focus (or the arrow keys would move between them).
+    document.querySelectorAll<HTMLButtonElement>(".bar-tools button").forEach((button) =>
+      button.addEventListener("click", () => canvas.focus({ preventScroll: true })),
+    );
+    for (const button of document.querySelectorAll<HTMLButtonElement>(".pad button")) {
+      const key = button.dataset.key!;
+      const down = (event: PointerEvent) => {
+        event.preventDefault();
+        button.setPointerCapture(event.pointerId);
+        if (key === "fast") {
+          const on = button.classList.toggle("on");
+          world.press("fast", on);
+        } else world.press(key, true);
+      };
+      const up = () => key !== "fast" && world.press(key, false);
+      button.addEventListener("pointerdown", down);
+      button.addEventListener("pointerup", up);
+      button.addEventListener("pointercancel", up);
+      button.addEventListener("contextmenu", (event) => event.preventDefault());
+    }
+    window.addEventListener("pagehide", () => world.dispose(), { once: true });
+  }
+</script>
+
+<style is:global>
+  html, body { height: 100%; }
+  body { overflow: hidden; }
+  .world-app { display: flex; flex-direction: column; height: 100svh; }
+
+  .world-bar {
+    position: relative;
+    z-index: 5;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 12px;
+    padding: 10px max(16px, calc((100% - 880px) / 2));
+    background: var(--desk);
+    border-bottom: 1px solid color-mix(in srgb, var(--desk-ink) 12%, transparent);
+  }
+  .bar-title { display: flex; align-items: baseline; gap: 8px; font-size: 19px; font-style: italic; white-space: nowrap; }
+  .bar-title .home { color: var(--desk-ink); font-style: normal; text-decoration: none; }
+  .bar-title .home:hover { color: var(--accent); }
+  .bar-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .bar-tools button, .help summary {
+    padding: 4px 9px;
+    border: 1px solid color-mix(in srgb, var(--desk-ink) 22%, transparent);
+    border-radius: 3px;
+    background: transparent;
+    color: var(--desk-ink);
+    font-family: var(--serif);
+    font-size: 16px;
+    cursor: pointer;
+    list-style: none;
+  }
+  .bar-tools button:hover, .help summary:hover { border-color: var(--accent); }
+  .bar-tools button[aria-pressed="true"] { background: var(--desk-ink); color: var(--desk); }
+  .bar-tools button:focus-visible, .help summary:focus-visible, .world-bar a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .help { position: relative; }
+  .help summary::-webkit-details-marker { display: none; }
+  .help-panel {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 8px);
+    width: min(360px, calc(100vw - 32px));
+    padding: 14px 18px;
+    background: var(--paper);
+    color: var(--paper-ink);
+    border: 1px dashed var(--pencil);
+    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.25);
+    font-size: 16px;
+  }
+  .help-panel table { border-collapse: collapse; width: 100%; }
+  .help-panel th { padding: 3px 12px 3px 0; text-align: left; font-weight: 400; white-space: nowrap; vertical-align: top; }
+  .help-panel td { padding: 3px 0; }
+  .help-panel p { margin: 10px 0 0; color: var(--pencil); font-style: italic; }
+  kbd { padding: 0 4px; border: 1px solid color-mix(in srgb, currentColor 35%, transparent); border-radius: 3px; font-family: var(--serif); font-size: 0.9em; }
+
+  .stage { position: relative; flex: 1; min-height: 0; overflow: hidden; background: #8aa4b8; }
+  #world { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; outline: none; }
+  #world:active { cursor: grabbing; }
+
+  /* Labels set like notes on the paper. */
+  .hud, .hud-coords {
+    position: absolute;
+    pointer-events: none;
+    color: #fbfbf6;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55), 0 0 12px rgba(0, 0, 0, 0.25);
+  }
+  .hud { left: max(16px, calc((100% - 880px) / 2)); top: 14px; max-width: min(520px, calc(100% - 200px)); }
+  .hud p { margin: 0; }
+  .hud-place { font-size: clamp(24px, 3.2vw, 34px); font-style: italic; line-height: 1.15; }
+  .hud-line { margin-top: 2px !important; font-size: 16px; }
+  .hud-animals { margin-top: 4px !important; font-size: 15px; font-style: italic; opacity: 0.92; }
+  .hud-coords { left: max(16px, calc((100% - 880px) / 2)); bottom: 12px; margin: 0; font-size: 14px; opacity: 0.85; }
+
+  .minimap {
+    position: absolute;
+    right: max(16px, calc((100% - 880px) / 2));
+    top: 14px;
+    width: 150px;
+    height: 150px;
+    border-radius: 50%;
+    box-shadow: 0 0 0 2px rgba(251, 251, 246, 0.8), 0 6px 20px rgba(0, 0, 0, 0.3);
+    pointer-events: none;
+  }
+  .minimap[hidden] { display: none; }
+
+  .pad {
+    position: absolute;
+    right: 16px;
+    bottom: 16px;
+    display: none;
+    grid-template-columns: repeat(3, 54px);
+    grid-template-rows: repeat(3, 54px);
+    gap: 6px;
+  }
+  .pad button {
+    border: 1px solid rgba(251, 251, 246, 0.6);
+    border-radius: 50%;
+    background: rgba(20, 24, 26, 0.35);
+    color: #fbfbf6;
+    font-size: 18px;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .pad button:active, .pad button.on { background: rgba(251, 251, 246, 0.45); color: #1d2226; }
+  .pad [data-key="forward"] { grid-column: 2; grid-row: 1; }
+  .pad [data-key="left"] { grid-column: 1; grid-row: 2; }
+  .pad [data-key="fast"] { grid-column: 2; grid-row: 2; }
+  .pad [data-key="right"] { grid-column: 3; grid-row: 2; }
+  .pad [data-key="back"] { grid-column: 2; grid-row: 3; }
+  @media (pointer: coarse) {
+    .pad { display: grid; }
+    .hud-coords { bottom: 190px; }
+  }
+
+  .loading {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-content: center;
+    gap: 6px;
+    text-align: center;
+    background: var(--paper);
+    background-image:
+      linear-gradient(var(--grid-major) 1px, transparent 1px),
+      linear-gradient(90deg, var(--grid-major) 1px, transparent 1px),
+      linear-gradient(var(--grid-minor) 1px, transparent 1px),
+      linear-gradient(90deg, var(--grid-minor) 1px, transparent 1px);
+    background-size: 100px 100px, 100px 100px, 20px 20px, 20px 20px;
+    color: var(--paper-ink);
+    transition: opacity 0.9s ease, visibility 0.9s;
+  }
+  .loading.done { opacity: 0; visibility: hidden; }
+  .loading p { margin: 0; }
+  .loading-title { font-size: 17px; font-variant: small-caps; letter-spacing: 0.06em; color: var(--red); }
+  .loading-text { font-size: 24px; font-style: italic; }
+
+  @media (max-width: 640px) {
+    .world-bar { padding: 8px 12px; }
+    .bar-title .label { display: none; }
+    .bar-tools button, .help summary { padding: 3px 7px; font-size: 15px; }
+    .minimap { width: 96px; height: 96px; }
+    .hud { max-width: calc(100% - 130px); }
+    .hud-line { font-size: 14px; }
+  }
+</style>

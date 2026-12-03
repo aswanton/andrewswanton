@@ -3,160 +3,133 @@ import Base from "../layouts/Base.astro";
 ---
 
 <Base
-  title="Experiment 002: Procedural world · Andrew Swanton"
-  description="An endless 3D world generated in the browser: oceans, rivers and ponds, ten biomes with their own plants and wildlife, a day and night cycle and changing weather."
+  title="Experiment 002: Switch-mode power supplies · Andrew Swanton"
+  description="A circuit simulator for switch-mode power supplies in the browser: buck, boost, flyback, forward, SEPIC, LLC, LCC and PFC, with their feedback loops, loop gain and phase."
 >
-  <div class="world-app">
-    <header class="world-bar">
+  <div class="smps-app">
+    <header class="smps-bar">
       <span class="bar-title"><a class="home" href="/" aria-label="Back to Andrew Swanton">←</a> <span class="label">Experiment 002</span></span>
-      <nav class="bar-tools" aria-label="World">
-        <button type="button" data-action="weather" title="Change the weather">Weather</button>
-        <button type="button" data-action="time" title="Skip ahead three hours">+3 h</button>
-        <button type="button" data-action="fly" title="Fly up for a view (F)" aria-pressed="false">Fly</button>
-        <button type="button" data-action="new" title="Generate a different world">New world</button>
+      <nav class="bar-tools" aria-label="Simulator">
+        <button type="button" id="reset" title="Put every value back to the default">Reset values</button>
         <details class="help">
           <summary>How to</summary>
           <div class="help-panel">
+            <p class="lead">Pick a converter, then change its values on the right. Each change re-runs the circuit.</p>
             <table>
               <tbody>
-                <tr><th><kbd>↑</kbd> <kbd>↓</kbd></th><td>walk forward, back</td></tr>
-                <tr><th><kbd>←</kbd> <kbd>→</kbd></th><td>turn</td></tr>
-                <tr><th><kbd>Shift</kbd></th><td>travel fast</td></tr>
-                <tr><th><kbd>A</kbd> <kbd>D</kbd></th><td>step sideways (<kbd>W</kbd> <kbd>S</kbd> work too)</td></tr>
-                <tr><th><kbd>Space</kbd></th><td>jump</td></tr>
-                <tr><th><kbd>F</kbd></th><td>fly up for a view, and back down</td></tr>
-                <tr><th><kbd>M</kbd></th><td>show or hide the map</td></tr>
-                <tr><th>Drag</th><td>look around</td></tr>
+                <tr><th>Slider</th><td>drag, or type a value in the box (4.7u, 220k, 1e-6)</td></tr>
+                <tr><th>Compensator</th><td>Auto places the poles and zeros for a crossover and phase margin; touch one to place it by hand</td></tr>
+                <tr><th>Plant model</th><td>averaged equations, or measured from the simulation</td></tr>
+                <tr><th>Hover a plot</th><td>read values at the cursor</td></tr>
               </tbody>
             </table>
-            <p>Every world is generated from its seed: the same link always gives the same land. Weather and time of day keep changing on their own.</p>
+            <p>Each run starts at the operating point, steps the load down partway through and back up, then measures the last stretch at full load.</p>
           </div>
         </details>
       </nav>
     </header>
 
-    <main class="stage" id="stage">
-      <canvas
-        id="world"
-        tabindex="0"
-        aria-label="A procedurally generated 3D landscape. Use the arrow keys to walk and turn, and drag to look around."
-      ></canvas>
+    <nav class="topo-tabs" id="tabs" role="tablist" aria-label="Converter"></nav>
 
-      <div class="hud" aria-live="polite">
-        <p class="hud-place" id="hud-place">&nbsp;</p>
-        <p class="hud-line" id="hud-line">&nbsp;</p>
-        <p class="hud-animals" id="hud-animals"></p>
-      </div>
+    <main class="smps-main">
+      <section class="sheet" aria-labelledby="topo-title">
+        <div class="sheet-head">
+          <h1 id="topo-title"><span id="title">Buck</span> <span class="tagline" id="tagline"></span></h1>
+          <p class="status" id="status" aria-live="polite"></p>
+        </div>
 
-      <canvas class="minimap" id="minimap" width="300" height="300" aria-label="Map of the area around you"></canvas>
+        <div class="layout">
+          <div class="work">
+            <figure class="fig circuit">
+              <div id="schematic"></div>
+              <figcaption>Feedback</figcaption>
+              <div id="blocks"></div>
+            </figure>
 
-      <p class="hud-coords" id="hud-coords"></p>
+            <div class="warnings" id="warnings" hidden></div>
+            <div class="readouts" id="readouts" aria-live="polite"></div>
 
-      <div class="pad" aria-label="Movement">
-        <button type="button" data-key="forward" aria-label="Forward">▲</button>
-        <button type="button" data-key="left" aria-label="Turn left">◀</button>
-        <button type="button" data-key="fast" aria-label="Travel fast" class="fast">»</button>
-        <button type="button" data-key="right" aria-label="Turn right">▶</button>
-        <button type="button" data-key="back" aria-label="Back">▼</button>
-      </div>
+            <section class="panel" aria-labelledby="bode-h">
+              <div class="panel-head">
+                <h2 id="bode-h">Loop gain and phase</h2>
+                <div class="loop-tabs" id="loop-tabs"></div>
+              </div>
+              <canvas class="plot bode" id="bode" aria-label="Bode plot of the loop gain, plant and compensator"></canvas>
+              <p class="note" id="bode-note"></p>
+              <div class="comp-row">
+                <div class="comp-text" id="comp"></div>
+                <div class="opamp" id="opamp"></div>
+              </div>
+            </section>
 
-      <div class="loading" id="loading">
-        <p class="loading-title">Experiment 002</p>
-        <p class="loading-text" id="loading-text">Generating the world…</p>
-      </div>
+            <section class="panel" aria-labelledby="ov-h">
+              <h2 id="ov-h">Load step</h2>
+              <canvas class="plot overview" id="overview" aria-label="Output and current over the whole run, with the load step"></canvas>
+              <p class="note">The dashed lines mark the load dropping and coming back.</p>
+            </section>
+
+            <section class="panel" aria-labelledby="det-h">
+              <h2 id="det-h">Waveforms</h2>
+              <p class="note sub" id="detail-title"></p>
+              <canvas class="plot detail" id="detail" aria-label="Waveforms over the last few switching cycles"></canvas>
+            </section>
+
+            <section class="panel" id="gain-box" aria-labelledby="gain-h" hidden>
+              <h2 id="gain-h">Tank gain</h2>
+              <canvas class="plot gain" id="gain" aria-label="Resonant tank gain against frequency at several loads"></canvas>
+              <p class="note">First harmonic approximation: the tank and transformer gain from the half-bridge to the rectifier, at four loads. The shaded band is the controller's frequency range; the dashed line is the gain needed for the set output.</p>
+            </section>
+
+            <section class="panel notes" aria-labelledby="notes-h">
+              <h2 id="notes-h">How it works</h2>
+              <div id="notes"></div>
+            </section>
+          </div>
+
+          <aside class="controls" id="controls" aria-label="Values"></aside>
+        </div>
+      </section>
     </main>
   </div>
 </Base>
 
 <script>
-  import { createWorld } from "../lib/world/world";
+  import { startApp } from "../lib/smps/app";
 
-  const params = new URLSearchParams(location.search);
-  let seed = Number.parseInt(params.get("seed") ?? "", 10);
-  if (!Number.isFinite(seed)) {
-    seed = Math.floor(Math.random() * 1e9);
-    params.set("seed", String(seed));
-    history.replaceState(null, "", `${location.pathname}?${params}`);
-  }
-
-  const canvas = document.querySelector<HTMLCanvasElement>("#world")!;
-  const stage = document.querySelector<HTMLElement>("#stage")!;
-  const place = document.querySelector<HTMLElement>("#hud-place")!;
-  const line = document.querySelector<HTMLElement>("#hud-line")!;
-  const animals = document.querySelector<HTMLElement>("#hud-animals")!;
-  const coords = document.querySelector<HTMLElement>("#hud-coords")!;
-  const loading = document.querySelector<HTMLElement>("#loading")!;
-  const loadingText = document.querySelector<HTMLElement>("#loading-text")!;
-  const flyButton = document.querySelector<HTMLButtonElement>('[data-action="fly"]')!;
-  const compass = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
-
-  const world = createWorld({
-    canvas,
-    stage,
-    seed,
-    map: document.querySelector<HTMLCanvasElement>("#minimap")!,
-    onReady() {
-      loading.classList.add("done");
-      canvas.focus({ preventScroll: true });
-    },
-    onHud(hud) {
-      place.textContent = hud.mode === "swimming" ? `${hud.biome} · swimming` : hud.biome;
-      line.textContent = `${hud.weather} · ${hud.time} · ${hud.temperature} °C · wind ${hud.wind} km/h`;
-      animals.textContent = hud.wildlife.length ? `Nearby: ${hud.wildlife.join(", ")}` : "";
-      coords.textContent = `${compass[Math.round(hud.heading / 45) % 8]} · ${hud.elevation} m · ${hud.x}, ${hud.z} · seed ${seed}`;
-      flyButton.setAttribute("aria-pressed", String(hud.mode === "flying"));
-      if (hud.loading > 0) loadingText.textContent = `Generating the world… ${Math.round((1 - hud.loading) * 100)}%`;
-    },
+  const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+  startApp({
+    tabs: $("tabs"),
+    title: $("title"),
+    tagline: $("tagline"),
+    status: $("status"),
+    schematic: $("schematic"),
+    blocks: $("blocks"),
+    readouts: $("readouts"),
+    warnings: $("warnings"),
+    controls: $("controls"),
+    loopTabs: $("loop-tabs"),
+    bode: $("bode"),
+    bodeNote: $("bode-note"),
+    comp: $("comp"),
+    opamp: $("opamp"),
+    overview: $("overview"),
+    detail: $("detail"),
+    detailTitle: $("detail-title"),
+    gainBox: $("gain-box"),
+    gain: $("gain"),
+    notes: $("notes"),
+    reset: $("reset"),
   });
-
-  if (!world) {
-    loadingText.textContent = "This browser couldn't start WebGL, which the world needs.";
-  } else {
-    document.querySelector('[data-action="weather"]')!.addEventListener("click", () => world.cycleWeather());
-    document.querySelector('[data-action="time"]')!.addEventListener("click", () => world.advanceTime(3));
-    flyButton.addEventListener("click", () => world.toggleFly());
-    document.querySelector('[data-action="new"]')!.addEventListener("click", () => {
-      location.search = `?seed=${Math.floor(Math.random() * 1e9)}`;
-    });
-    // Buttons shouldn't keep focus (or the arrow keys would move between them).
-    document.querySelectorAll<HTMLButtonElement>(".bar-tools button").forEach((button) =>
-      button.addEventListener("click", () => canvas.focus({ preventScroll: true })),
-    );
-    for (const button of document.querySelectorAll<HTMLButtonElement>(".pad button")) {
-      const key = button.dataset.key!;
-      const down = (event: PointerEvent) => {
-        event.preventDefault();
-        button.setPointerCapture(event.pointerId);
-        if (key === "fast") {
-          const on = button.classList.toggle("on");
-          world.press("fast", on);
-        } else world.press(key, true);
-      };
-      const up = () => key !== "fast" && world.press(key, false);
-      button.addEventListener("pointerdown", down);
-      button.addEventListener("pointerup", up);
-      button.addEventListener("pointercancel", up);
-      button.addEventListener("contextmenu", (event) => event.preventDefault());
-    }
-    window.addEventListener("pagehide", () => world.dispose(), { once: true });
-  }
 </script>
 
 <style is:global>
-  html, body { height: 100%; }
-  body { overflow: hidden; }
-  .world-app { display: flex; flex-direction: column; height: 100svh; }
-
-  .world-bar {
-    position: relative;
-    z-index: 5;
+  .smps-bar {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 10px 12px;
-    padding: 10px max(16px, calc((100% - 880px) / 2));
+    padding: 10px max(16px, calc((100% - 1240px) / 2));
     background: var(--desk);
-    border-bottom: 1px solid color-mix(in srgb, var(--desk-ink) 12%, transparent);
   }
   .bar-title { display: flex; align-items: baseline; gap: 8px; font-size: 19px; font-style: italic; white-space: nowrap; }
   .bar-title .home { color: var(--desk-ink); font-style: normal; text-decoration: none; }
@@ -174,15 +147,15 @@ import Base from "../layouts/Base.astro";
     list-style: none;
   }
   .bar-tools button:hover, .help summary:hover { border-color: var(--accent); }
-  .bar-tools button[aria-pressed="true"] { background: var(--desk-ink); color: var(--desk); }
-  .bar-tools button:focus-visible, .help summary:focus-visible, .world-bar a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .bar-tools button:focus-visible, .help summary:focus-visible, .smps-bar a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .help { position: relative; }
   .help summary::-webkit-details-marker { display: none; }
   .help-panel {
     position: absolute;
+    z-index: 10;
     right: 0;
     top: calc(100% + 8px);
-    width: min(360px, calc(100vw - 32px));
+    width: min(380px, calc(100vw - 32px));
     padding: 14px 18px;
     background: var(--paper);
     color: var(--paper-ink);
@@ -190,100 +163,187 @@ import Base from "../layouts/Base.astro";
     box-shadow: 0 12px 40px rgba(0, 0, 0, 0.25);
     font-size: 16px;
   }
+  .help-panel .lead { margin: 0 0 8px; }
   .help-panel table { border-collapse: collapse; width: 100%; }
-  .help-panel th { padding: 3px 12px 3px 0; text-align: left; font-weight: 400; white-space: nowrap; vertical-align: top; }
+  .help-panel th { padding: 3px 12px 3px 0; text-align: left; font-weight: 400; white-space: nowrap; vertical-align: top; font-style: italic; }
   .help-panel td { padding: 3px 0; }
   .help-panel p { margin: 10px 0 0; color: var(--pencil); font-style: italic; }
-  kbd { padding: 0 4px; border: 1px solid color-mix(in srgb, currentColor 35%, transparent); border-radius: 3px; font-family: var(--serif); font-size: 0.9em; }
 
-  .stage { position: relative; flex: 1; min-height: 0; overflow: hidden; background: #8aa4b8; }
-  #world { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; outline: none; }
-  #world:active { cursor: grabbing; }
-
-  /* Labels set like notes on the paper. */
-  .hud, .hud-coords {
-    position: absolute;
-    pointer-events: none;
-    color: #fbfbf6;
-    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55), 0 0 12px rgba(0, 0, 0, 0.25);
-  }
-  .hud { left: max(16px, calc((100% - 880px) / 2)); top: 14px; max-width: min(520px, calc(100% - 200px)); }
-  .hud p { margin: 0; }
-  .hud-place { font-size: clamp(24px, 3.2vw, 34px); font-style: italic; line-height: 1.15; }
-  .hud-line { margin-top: 2px !important; font-size: 16px; }
-  .hud-animals { margin-top: 4px !important; font-size: 15px; font-style: italic; opacity: 0.92; }
-  .hud-coords { left: max(16px, calc((100% - 880px) / 2)); bottom: 12px; margin: 0; font-size: 14px; opacity: 0.85; }
-
-  .minimap {
-    position: absolute;
-    right: max(16px, calc((100% - 880px) / 2));
-    top: 14px;
-    width: 150px;
-    height: 150px;
-    border-radius: 50%;
-    box-shadow: 0 0 0 2px rgba(251, 251, 246, 0.8), 0 6px 20px rgba(0, 0, 0, 0.3);
-    pointer-events: none;
-  }
-  .minimap[hidden] { display: none; }
-
-  .pad {
-    position: absolute;
-    right: 16px;
-    bottom: 16px;
-    display: none;
-    grid-template-columns: repeat(3, 54px);
-    grid-template-rows: repeat(3, 54px);
+  /* Converter tabs: index cards along the desk. */
+  .topo-tabs {
+    display: flex;
     gap: 6px;
+    padding: 4px max(16px, calc((100% - 1240px) / 2)) 0;
+    overflow-x: auto;
+    scrollbar-width: none;
   }
-  .pad button {
-    border: 1px solid rgba(251, 251, 246, 0.6);
-    border-radius: 50%;
-    background: rgba(20, 24, 26, 0.35);
-    color: #fbfbf6;
-    font-size: 18px;
-    touch-action: none;
-    user-select: none;
-    -webkit-user-select: none;
+  .topo-tabs::-webkit-scrollbar { display: none; }
+  .topo-tabs button {
+    flex: 0 0 auto;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0;
+    padding: 7px 14px 6px;
+    border: 1px solid color-mix(in srgb, var(--desk-ink) 18%, transparent);
+    border-bottom: none;
+    border-radius: 4px 4px 0 0;
+    background: color-mix(in srgb, var(--paper) 40%, var(--desk));
+    color: var(--desk-ink);
+    font-family: var(--serif);
+    cursor: pointer;
+    text-align: left;
   }
-  .pad button:active, .pad button.on { background: rgba(251, 251, 246, 0.45); color: #1d2226; }
-  .pad [data-key="forward"] { grid-column: 2; grid-row: 1; }
-  .pad [data-key="left"] { grid-column: 1; grid-row: 2; }
-  .pad [data-key="fast"] { grid-column: 2; grid-row: 2; }
-  .pad [data-key="right"] { grid-column: 3; grid-row: 2; }
-  .pad [data-key="back"] { grid-column: 2; grid-row: 3; }
-  @media (pointer: coarse) {
-    .pad { display: grid; }
-    .hud-coords { bottom: 190px; }
-  }
+  .topo-tabs button:hover { background: color-mix(in srgb, var(--paper) 70%, var(--desk)); }
+  .topo-tabs button[aria-selected="true"] { background: var(--paper); color: var(--paper-ink); border-color: transparent; }
+  .topo-tabs button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .tab-name { font-size: 18px; line-height: 1.2; }
+  .tab-tag { font-size: 13px; font-style: italic; opacity: 0.7; white-space: nowrap; }
 
-  .loading {
-    position: absolute;
-    inset: 0;
-    display: grid;
-    place-content: center;
-    gap: 6px;
-    text-align: center;
+  .smps-main { padding: 0 max(16px, calc((100% - 1240px) / 2)) 48px; }
+  .sheet {
     background: var(--paper);
+    color: var(--paper-ink);
     background-image:
-      linear-gradient(var(--grid-major) 1px, transparent 1px),
-      linear-gradient(90deg, var(--grid-major) 1px, transparent 1px),
       linear-gradient(var(--grid-minor) 1px, transparent 1px),
       linear-gradient(90deg, var(--grid-minor) 1px, transparent 1px);
-    background-size: 100px 100px, 100px 100px, 20px 20px, 20px 20px;
-    color: var(--paper-ink);
-    transition: opacity 0.9s ease, visibility 0.9s;
+    background-size: 20px 20px;
+    padding: 18px 24px 28px;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08), 0 10px 30px rgba(0, 0, 0, 0.08);
   }
-  .loading.done { opacity: 0; visibility: hidden; }
-  .loading p { margin: 0; }
-  .loading-title { font-size: 17px; font-variant: small-caps; letter-spacing: 0.06em; color: var(--red); }
-  .loading-text { font-size: 24px; font-style: italic; }
+  .sheet-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 20px; margin-bottom: 8px; }
+  .sheet-head h1 { margin: 0; font-size: clamp(28px, 4vw, 38px); font-weight: 400; line-height: 1.1; }
+  .tagline { font-size: 0.55em; font-style: italic; color: var(--pencil); }
+  .status { margin: 0; font-size: 15px; font-style: italic; color: #6b7378; min-height: 1.5em; }
+  .status.working::before {
+    content: "";
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    margin-right: 8px;
+    border: 2px solid var(--pencil);
+    border-right-color: transparent;
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+    vertical-align: -1px;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
 
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 24px; align-items: start; }
+  .work { min-width: 0; display: flex; flex-direction: column; gap: 18px; }
+
+  .fig { margin: 0; padding: 8px 0 0; background: rgba(251, 251, 246, 0.9); }
+  .fig figcaption { margin: 4px 0 0; font-size: 14px; font-variant: small-caps; letter-spacing: 0.06em; color: var(--red); }
+  .schematic, .blocks, .opamp svg { display: block; width: 100%; height: auto; }
+  .schematic { max-height: 300px; }
+  .blocks { max-height: 150px; }
+  svg .w { fill: none; stroke: #1d2226; stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
+  svg .w.thin { stroke-width: 1.1; }
+  svg .fill { fill: #1d2226; stroke: #1d2226; stroke-width: 1.2; stroke-linejoin: round; }
+  svg .dot { fill: #1d2226; }
+  svg text { font-family: var(--serif); fill: #1d2226; }
+  svg .lbl { font-size: 14px; }
+  svg .nm { font-style: italic; }
+  svg .val { font-size: 12.5px; fill: #2f5f86; }
+  svg .note { font-size: 12px; font-style: italic; fill: #6b7378; }
+  svg .probe { font-size: 13px; font-style: italic; }
+  svg .probe-t { font-size: 13px; font-style: italic; fill: #c2412d; }
+  svg .gate { font-size: 11px; font-style: italic; fill: #3d7a4a; }
+  svg .gate-t { font-size: 14px; font-style: italic; fill: #3d7a4a; }
+  svg .pm { font-size: 13px; }
+  svg .pm2 { font-size: 15px; }
+  svg .blk { fill: rgba(251, 251, 246, 0.95); stroke: #1d2226; stroke-width: 1.3; }
+  svg .bt { font-size: 14px; }
+  svg .bs { font-size: 11.5px; fill: #6b7378; font-style: italic; }
+  svg .sl { font-size: 13px; font-style: italic; }
+  svg .sig { fill: none; stroke: #1d2226; stroke-width: 1.2; }
+
+  .warnings { padding: 8px 14px; border-left: 3px solid var(--red); background: rgba(194, 65, 45, 0.07); }
+  .warnings p { margin: 4px 0; font-size: 15.5px; }
+
+  .readouts { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); border-top: 1px solid var(--grid-major); border-left: 1px solid var(--grid-major); }
+  .ro { display: flex; flex-direction: column; padding: 7px 10px 8px; background: var(--paper); border-right: 1px solid var(--grid-major); border-bottom: 1px solid var(--grid-major); }
+  .ro-k { font-size: 13px; font-style: italic; color: #6b7378; }
+  .ro-v { font-size: 20px; line-height: 1.2; }
+  .ro-s { font-size: 12.5px; color: #6b7378; }
+
+  .panel h2 { margin: 0 0 6px; font-size: 22px; font-weight: 400; font-style: italic; }
+  .panel-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 16px; }
+  .loop-tabs { display: flex; gap: 4px; }
+  .loop-tabs button, .seg button {
+    padding: 3px 9px;
+    border: 1px solid rgba(47, 95, 134, 0.35);
+    border-radius: 3px;
+    background: var(--paper);
+    color: var(--paper-ink);
+    font-family: var(--serif);
+    font-size: 14.5px;
+    cursor: pointer;
+  }
+  .loop-tabs button[aria-pressed="true"], .seg button[aria-pressed="true"] { background: var(--pencil); border-color: var(--pencil); color: var(--paper); }
+  .loop-tabs button:focus-visible, .seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .plot { display: block; width: 100%; border: 1px solid var(--grid-major); background: var(--paper); touch-action: pan-y; }
+  .bode { height: 400px; }
+  .overview { height: 260px; }
+  .detail { height: 330px; }
+  .gain { height: 280px; }
+  .note { margin: 6px 0 0; font-size: 14.5px; font-style: italic; color: #6b7378; }
+  .note.sub { margin: -2px 0 6px; }
+  .comp-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: 12px 20px; align-items: center; margin-top: 8px; }
+  .comp-text p { margin: 0; font-size: 16px; }
+  .comp-text .aside { display: block; margin-top: 6px; font-size: 14.5px; font-style: italic; color: #6b7378; }
+  .opamp svg { max-height: 200px; }
+
+  .notes p { margin: 0 0 10px; font-size: 17px; max-width: 70ch; }
+  .notes b { font-weight: 400; color: var(--red); }
+
+  /* Controls, set in the margin. */
+  .controls { position: sticky; top: 12px; max-height: calc(100svh - 24px); overflow-y: auto; padding: 4px 4px 12px 16px; border-left: 1px solid var(--rule); scrollbar-width: thin; }
+  .group { margin: 0 0 12px; padding: 0; border: none; }
+  .group[hidden] { display: none; }
+  .group legend { padding: 0; margin-bottom: 4px; font-size: 14px; font-variant: small-caps; letter-spacing: 0.06em; color: var(--red); }
+  .row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 8px; padding: 3px 0; }
+  .row[hidden] { display: none; }
+  .row-label { font-size: 15px; line-height: 1.25; }
+  .row .num {
+    width: 96px;
+    padding: 1px 4px;
+    border: none;
+    border-bottom: 1px dashed rgba(47, 95, 134, 0.5);
+    background: transparent;
+    color: var(--pencil);
+    font-family: var(--serif);
+    font-size: 15px;
+    text-align: right;
+  }
+  .row .num:focus { outline: none; border-bottom: 1px solid var(--pencil); background: rgba(47, 95, 134, 0.06); }
+  .row input[type="range"] { grid-column: 1 / -1; width: 100%; margin: 2px 0 0; accent-color: var(--pencil); }
+  .row.choice { grid-template-columns: 1fr; }
+  .seg { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
+  .hint { grid-column: 1 / -1; margin: 2px 0 0; font-size: 13px; font-style: italic; color: #6b7378; line-height: 1.35; }
+
+  @media (max-width: 960px) {
+    /* One column: the circuit and its numbers, then the values to change, then the plots. */
+    .layout { display: flex; flex-direction: column; align-items: stretch; gap: 18px; }
+    .work { display: contents; }
+    .circuit { order: 1; }
+    .warnings { order: 2; }
+    .readouts { order: 3; }
+    .controls { order: 4; }
+    .panel { order: 5; }
+    .controls { position: static; max-height: none; overflow: visible; border-left: none; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); padding: 12px 0 4px; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 0 24px; }
+    .comp-row { grid-template-columns: 1fr; }
+  }
   @media (max-width: 640px) {
-    .world-bar { padding: 8px 12px; }
+    /* Keep the circuit legible: it scrolls sideways in its own frame rather than shrinking. */
+    .circuit { overflow-x: auto; }
+    .circuit .schematic { width: 600px; max-width: none; max-height: none; }
+    .circuit .blocks { width: 620px; max-width: none; max-height: none; }
+    .smps-bar { padding: 8px 12px; }
     .bar-title .label { display: none; }
-    .bar-tools button, .help summary { padding: 3px 7px; font-size: 15px; }
-    .minimap { width: 96px; height: 96px; }
-    .hud { max-width: calc(100% - 130px); }
-    .hud-line { font-size: 14px; }
+    .sheet { padding: 14px 12px 20px; }
+    .smps-main { padding: 0 0 32px; }
+    .topo-tabs { padding: 4px 12px 0; }
+    .bode { height: 340px; }
   }
 </style>
