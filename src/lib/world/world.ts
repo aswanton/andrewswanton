@@ -52,6 +52,8 @@ interface Chunk {
   config: string;
   pending: string | null;
   group: THREE.Group | null;
+  /** Detail ring the chunk is built (or being built) for; held with some slack so it doesn't flip at every boundary. */
+  ring: number;
 }
 
 interface CoverCell {
@@ -457,12 +459,18 @@ export function createWorld(options: WorldOptions): World | null {
         const cz = pcz + dz;
         const key = `${cx},${cz}`;
         wanted.add(key);
-        const lod = lodFor(ring);
         let chunk = chunks.get(key);
         if (!chunk) {
-          chunk = { key, cx, cz, config: "", pending: null, group: null };
+          chunk = { key, cx, cz, config: "", pending: null, group: null, ring };
           chunks.set(key, chunk);
+        } else if (chunk.ring !== ring) {
+          // Hysteresis: only change detail once the viewer is well past the boundary, so a
+          // whole ring of chunks doesn't rebuild every time you cross a chunk edge.
+          const rx = Math.abs((cx + 0.5) * CHUNK_SIZE - player.x) / CHUNK_SIZE;
+          const rz = Math.abs((cz + 0.5) * CHUNK_SIZE - player.z) / CHUNK_SIZE;
+          if (Math.abs(Math.max(rx, rz) - chunk.ring) > 0.8 || ring <= 1) chunk.ring = ring;
         }
+        const lod = lodFor(chunk.ring);
         if (ring <= 2) {
           nearTotal++;
           if (!chunk.group) missingNear++;
@@ -537,13 +545,22 @@ export function createWorld(options: WorldOptions): World | null {
       mapRequested = { x: job.x, z: job.z };
     }
   }
-  function applyResults(budgetMs: number) {
+  function applyResults(budgetMs: number, maxChunks: number) {
+    // Both a time budget and a count cap: the GPU uploads for new meshes happen at the next
+    // render, outside the timed work here, so a burst of chunks would still land in one frame.
     const start = performance.now();
+    let built = 0;
     while (results.length && performance.now() - start < budgetMs) {
+      if (results[0].job.kind === "chunk" && built >= maxChunks) {
+        const next = results.findIndex((r) => r.job.kind !== "chunk");
+        if (next < 0) break;
+        results.unshift(results.splice(next, 1)[0]);
+      }
       const { data, job } = results.shift()!;
       if (job.kind === "chunk") {
         const chunk = chunks.get(job.key);
         if (!chunk) continue;
+        built++;
         if (chunk.pending === job.config) chunk.pending = null;
         const group = buildChunkGroup(data.result as ChunkResult, job.segs, job.near);
         if (chunk.group) disposeGroup(chunk.group);
@@ -701,7 +718,7 @@ export function createWorld(options: WorldOptions): World | null {
     } else {
       dispatch();
     }
-    applyResults(ready ? 5 : 40);
+    applyResults(ready ? 4 : 40, ready ? 2 : 1000);
 
     terrain.sample(player.x, player.z, probe);
     atmosphere.update(dt, camera.position, { temperature: probe.temperature, dry: probe.weights[Biome.Desert] + probe.weights[Biome.Alpine] * 0.3 });

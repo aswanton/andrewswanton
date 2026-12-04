@@ -154,7 +154,10 @@ export function createAtmosphere(
   envScene.add(cubeCamera);
   const pmrem = new THREE.PMREMGenerator(renderer);
   let envTarget: THREE.WebGLRenderTarget | null = null;
-  const pixels = new Uint16Array(32 * 4);
+  const FOG_FACES = [0, 1, 4, 5];
+  const facePixels = FOG_FACES.map(() => new Uint16Array(32 * 4));
+  let reading = false;
+  let fogSeeded = false;
   const fogColor = new THREE.Color(0.6, 0.7, 0.8);
   const fogTarget = new THREE.Color(0.6, 0.7, 0.8);
   scene.fog = new THREE.Fog(fogColor, 200, options.viewDistance);
@@ -169,20 +172,34 @@ export function createAtmosphere(
     envTarget = pmrem.fromCubemap(cubeTarget.texture, (envTarget ?? null) as never);
     scene.environment = envTarget.texture;
     // The fog takes the average colour of the sky just above the horizon, all the way round.
-    let r = 0;
-    let g = 0;
-    let b = 0;
-    let n = 0;
-    for (const face of [0, 1, 4, 5]) {
-      renderer.readRenderTargetPixels(cubeTarget, 0, 15, 32, 1, pixels, face);
-      for (let i = 0; i < 32; i += 2) {
-        r += THREE.DataUtils.fromHalfFloat(pixels[i * 4]);
-        g += THREE.DataUtils.fromHalfFloat(pixels[i * 4 + 1]);
-        b += THREE.DataUtils.fromHalfFloat(pixels[i * 4 + 2]);
-        n++;
-      }
-    }
-    if (n && Number.isFinite(r + g + b)) fogTarget.setRGB(r / n, g / n, b / n);
+    // Read back asynchronously: a synchronous read makes the CPU wait for the whole GPU frame,
+    // which showed up as a regular hitch.
+    if (reading) return;
+    reading = true;
+    Promise.all(FOG_FACES.map((face, k) => renderer.readRenderTargetPixelsAsync(cubeTarget, 0, 15, 32, 1, facePixels[k], face)))
+      .then(() => {
+        let r = 0;
+        let g = 0;
+        let b = 0;
+        let n = 0;
+        for (const pixels of facePixels) {
+          for (let i = 0; i < 32; i += 2) {
+            r += THREE.DataUtils.fromHalfFloat(pixels[i * 4]);
+            g += THREE.DataUtils.fromHalfFloat(pixels[i * 4 + 1]);
+            b += THREE.DataUtils.fromHalfFloat(pixels[i * 4 + 2]);
+            n++;
+          }
+        }
+        if (n && Number.isFinite(r + g + b)) {
+          fogTarget.setRGB(r / n, g / n, b / n);
+          if (!fogSeeded) fogColor.copy(fogTarget);
+          fogSeeded = true;
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        reading = false;
+      });
   }
 
   // ---------- Precipitation ----------
@@ -334,7 +351,6 @@ export function createAtmosphere(
     if (captureTimer <= 0) {
       captureSky();
       captureTimer = 1.2;
-      if (fogColor.r === 0.6 && fogColor.g === 0.7) fogColor.copy(fogTarget);
     }
     fogColor.lerp(fogTarget, 1 - Math.exp(-dt * 2));
     fog.color.copy(fogColor).addScalar(flash * 0.15);
