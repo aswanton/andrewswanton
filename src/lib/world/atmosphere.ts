@@ -61,6 +61,10 @@ export interface Atmosphere {
   readonly flash: number;
   readonly snowing: boolean;
   readonly precipitation: number;
+  /** The sun or moon, whichever lights the scene. */
+  readonly light: THREE.DirectionalLight;
+  readonly overcast: number;
+  readonly visibility: number;
   dispose(): void;
 }
 
@@ -184,6 +188,9 @@ export function createAtmosphere(
   // ---------- Precipitation ----------
   const rain = createPrecipitation("rain", 12000);
   const snow = createPrecipitation("snow", 9000);
+  // Drawn with the water, after the opaque scene (see postfx.ts).
+  rain.mesh.layers.set(1);
+  snow.mesh.layers.set(1);
   scene.add(rain.mesh, snow.mesh);
 
   // ---------- State ----------
@@ -392,6 +399,13 @@ export function createAtmosphere(
     },
     get precipitation() {
       return current.precip;
+    },
+    light: sun,
+    get overcast() {
+      return current.overcast;
+    },
+    get visibility() {
+      return current.visibility;
     },
     dispose() {
       pmrem.dispose();

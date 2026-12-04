@@ -138,7 +138,7 @@ export interface Fauna {
   dispose(): void;
 }
 
-export function createFauna(scene: THREE.Scene, terrain: Terrain, seed: number): Fauna {
+export function createFauna(scene: THREE.Scene, terrain: Terrain, seed: number, maxHerds = 32): Fauna {
   const random = mulberry32(seed ^ 0x5eed);
   const herds: Herd[] = [];
   const s = newSample();
@@ -175,9 +175,9 @@ export function createFauna(scene: THREE.Scene, terrain: Terrain, seed: number):
 
   function spawn(viewer: THREE.Vector3) {
     // Try a few spots around the viewer; the land decides who lives there.
-    for (let attempt = 0; attempt < 6; attempt++) {
+    for (let attempt = 0; attempt < 10; attempt++) {
       const angle = random() * Math.PI * 2;
-      const dist = 60 + random() * 170;
+      const dist = 45 + random() * 190;
       const x = viewer.x + Math.cos(angle) * dist;
       const z = viewer.z + Math.sin(angle) * dist;
       terrain.sample(x, z, s);
@@ -186,7 +186,8 @@ export function createFauna(scene: THREE.Scene, terrain: Terrain, seed: number):
       if (!list) continue;
       const kind = pick(list);
       if (!suits(kind, x, z)) continue;
-      const count = kind.herd[0] + Math.floor(random() * (kind.herd[1] - kind.herd[0] + 1));
+      // Lean towards the larger end of each herd size.
+      const count = kind.herd[0] + Math.floor(Math.sqrt(random()) * (kind.herd[1] - kind.herd[0] + 1));
       const altitude = kind.altitude ? kind.altitude[0] + random() * (kind.altitude[1] - kind.altitude[0]) : 0;
       const herd: Herd = { kind, members: [], target: new THREE.Vector2(x, z), center: new THREE.Vector2(x, z), state: "graze", timer: 3 + random() * 8, altitude, circle: random() * Math.PI * 2 };
       const spread = kind.habitat === "air" ? 6 : kind.gait === "leap" ? 8 : Math.sqrt(count) * (kind.stride + 1.2);
@@ -230,9 +231,9 @@ export function createFauna(scene: THREE.Scene, terrain: Terrain, seed: number):
 
   function update(dt: number, viewer: THREE.Vector3, viewerSpeed: number, daylight: number, time: number) {
     spawnTimer -= dt;
-    const maxHerds = 14;
     if (spawnTimer <= 0) {
-      spawnTimer = 0.6;
+      // Fill up quickly at first, then top up as herds wander off.
+      spawnTimer = herds.length < maxHerds * 0.6 ? 0.15 : 0.4;
       if (herds.length < maxHerds) spawn(viewer);
     }
     insects.update(dt, viewer, daylight, time);

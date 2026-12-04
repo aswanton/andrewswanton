@@ -6,6 +6,7 @@ import { createFauna } from "./fauna";
 import { createFlora, createWindUniforms } from "./flora";
 import { chunkIndices, type ChunkResult } from "./generate";
 import { createSurfaceUniforms, createTerrainMaterial, createWaterMaterial } from "./materials";
+import { createPipeline } from "./postfx";
 import { CHUNK_SIZE, GRASS_CELL, INSTANCE_STRIDE, PLANTS } from "./species";
 import { Biome, BIOME_NAMES, createTerrain, newSample, WaterKind } from "./terrain";
 
@@ -71,14 +72,15 @@ export function createWorld(options: WorldOptions): World | null {
   const quality = {
     rings: lowEnd ? 6 : 9,
     pixelRatio: Math.min(window.devicePixelRatio, lowEnd ? 1.25 : 1.75),
-    shadow: lowEnd ? 1024 : 2048,
+    shadow: lowEnd ? 1024 : 4096,
     coverRadius: lowEnd ? 40 : 60,
     coverDensity: lowEnd ? 0.8 : 1.3,
   };
 
   let renderer: THREE.WebGLRenderer;
   try {
-    renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance", reversedDepthBuffer: true });
+    // Antialiasing happens in the scene's own multisampled target (see postfx.ts).
+    renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance", reversedDepthBuffer: true });
   } catch (error) {
     console.error("WebGL unavailable", error);
     return null;
@@ -108,9 +110,11 @@ export function createWorld(options: WorldOptions): World | null {
   wind.uFadeNear.value = quality.coverRadius * 0.62;
   wind.uFadeFar.value = quality.coverRadius * 0.98;
   const terrainMaterial = createTerrainMaterial(surface);
-  const waterMaterial = createWaterMaterial(surface);
+  const waterMaterial = createWaterMaterial(surface, lowEnd ? 20 : 40);
   const flora = createFlora(wind);
-  const fauna = createFauna(scene, terrain, seed);
+  const fauna = createFauna(scene, terrain, seed, lowEnd ? 18 : 32);
+  const pipeline = createPipeline(renderer, scene, camera, surface, { ao: !lowEnd, samples: lowEnd ? 2 : 4, bloomLevels: 6 });
+  const sunRadiance = new THREE.Color();
   const indexCache = new Map<number, THREE.BufferAttribute>();
   const world = new THREE.Group();
   scene.add(world);
@@ -238,6 +242,7 @@ export function createWorld(options: WorldOptions): World | null {
       const water = new THREE.Mesh(waterGeometry, waterMaterial);
       water.receiveShadow = true;
       water.renderOrder = 2;
+      water.layers.set(1);
       group.add(water);
     }
 
@@ -307,7 +312,7 @@ export function createWorld(options: WorldOptions): World | null {
     }
   }
 
-  const debug = { renderer, scene, camera, terrain, flora, get player() { return player; }, atmosphere, step: (dt: number, n = 1) => { for (let i = 0; i < n; i++) step(dt); } };
+  const debug = { renderer, scene, camera, fx: pipeline.settings, pipeline, terrain, flora, get player() { return player; }, atmosphere, step: (dt: number, n = 1) => { for (let i = 0; i < n; i++) step(dt); } };
   if (import.meta.env.DEV) (window as any).__world = debug;
   const keys = new Set<string>();
   const KEYMAP: Record<string, string> = {
@@ -658,6 +663,8 @@ export function createWorld(options: WorldOptions): World | null {
     const height = stage.clientHeight;
     if (!width || !height) return;
     renderer.setSize(width, height, false);
+    const buffer = renderer.getDrawingBufferSize(new THREE.Vector2());
+    pipeline.setSize(buffer.x, buffer.y);
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
     if (mapCanvas) {
@@ -710,7 +717,18 @@ export function createWorld(options: WorldOptions): World | null {
 
     fauna.update(dt, camera.position, player.speed, atmosphere.daylight, elapsed);
 
-    renderer.render(scene, camera);
+    sunRadiance.copy(atmosphere.light.color).multiplyScalar(atmosphere.light.intensity);
+    pipeline.render(
+      {
+        sunDirection: atmosphere.sunDirection,
+        sunRadiance,
+        overcast: atmosphere.overcast,
+        visibility: atmosphere.visibility,
+        daylight: atmosphere.daylight,
+        exposure: renderer.toneMappingExposure,
+      },
+      dt,
+    );
     drawMap();
 
     if (!ready && loading === 0) {
@@ -747,6 +765,7 @@ export function createWorld(options: WorldOptions): World | null {
       workers.forEach(({ worker }) => worker.terminate());
       fauna.dispose();
       atmosphere.dispose();
+      pipeline.dispose();
       renderer.dispose();
     },
   };

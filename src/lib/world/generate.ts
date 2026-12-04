@@ -149,7 +149,7 @@ export function createGenerator(terrain: Terrain) {
       b += GROUND[i][2] * w[i];
     }
     // Patchy variation so open ground never looks flat-painted.
-    const patch = hash2(Math.floor(x / 3), Math.floor(z / 3), 7) * 0.5 + hash2(Math.floor(x / 11), Math.floor(z / 11), 9) * 0.5;
+    const patch = smoothHash(x / 3, z / 3, 7) * 0.5 + smoothHash(x / 11, z / 11, 9) * 0.5;
     const vary = 0.86 + patch * 0.26;
     r *= vary;
     g *= vary * (0.97 + patch * 0.05);
@@ -158,7 +158,7 @@ export function createGenerator(terrain: Terrain) {
     // Tundra: moss and lichen between snow patches.
     const tundra = w[Biome.Tundra];
     if (tundra > 0.05) {
-      const snowPatch = smoothstep(0.45, 0.6, hash2(Math.floor(x / 7), Math.floor(z / 7), 13) * 0.6 + hash2(Math.floor(x / 23), Math.floor(z / 23), 14) * 0.4);
+      const snowPatch = smoothstep(0.42, 0.6, smoothHash(x / 7, z / 7, 13) * 0.35 + smoothHash(x / 23, z / 23, 14) * 0.45 + smoothHash(x / 2.3, z / 2.3, 15) * 0.2);
       const t = tundra * snowPatch;
       r = lerp(r, SNOW[0], t);
       g = lerp(g, SNOW[1], t);
@@ -496,3 +496,18 @@ export function chunkIndices(segs: number) {
 }
 
 export { INSTANCE_STRIDE };
+
+/** Value noise: the hash on a grid, smoothly interpolated, so patches have soft natural edges. */
+function smoothHash(x: number, z: number, seed: number) {
+  const ix = Math.floor(x);
+  const iz = Math.floor(z);
+  let fx = x - ix;
+  let fz = z - iz;
+  fx = fx * fx * (3 - 2 * fx);
+  fz = fz * fz * (3 - 2 * fz);
+  const a = hash2(ix, iz, seed);
+  const b = hash2(ix + 1, iz, seed);
+  const c = hash2(ix, iz + 1, seed);
+  const d = hash2(ix + 1, iz + 1, seed);
+  return lerp(lerp(a, b, fx), lerp(c, d, fx), fz);
+}

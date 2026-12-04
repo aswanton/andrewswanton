@@ -9,6 +9,10 @@ export interface SurfaceUniforms {
   uWind: { value: number };
   uWindDir: { value: THREE.Vector2 };
   uRain: { value: number };
+  /** The lit opaque scene (colour, and distance from the camera in alpha), for the water. */
+  tLit: { value: THREE.Texture | null };
+  uInvScreen: { value: THREE.Vector2 };
+  uProj: { value: THREE.Matrix4 };
 }
 
 export function createSurfaceUniforms(): SurfaceUniforms {
@@ -19,6 +23,9 @@ export function createSurfaceUniforms(): SurfaceUniforms {
     uWind: { value: 0.3 },
     uWindDir: { value: new THREE.Vector2(1, 0) },
     uRain: { value: 0 },
+    tLit: { value: null },
+    uInvScreen: { value: new THREE.Vector2(1, 1) },
+    uProj: { value: new THREE.Matrix4() },
   };
 }
 
@@ -176,7 +183,7 @@ const WAVES_GLSL = /* glsl */ `
   }
 `;
 
-export function createWaterMaterial(uniforms: SurfaceUniforms) {
+export function createWaterMaterial(uniforms: SurfaceUniforms, ssrSteps = 40) {
   const normalMap = createWaterNormals();
   const material = new THREE.MeshStandardMaterial({
     color: 0x1b4f5c,
@@ -187,8 +194,14 @@ export function createWaterMaterial(uniforms: SurfaceUniforms) {
     normalMap,
     normalScale: new THREE.Vector2(0.6, 0.6),
   });
-  // Without true reflections of the banks, the full sky makes still water look milky.
-  material.envMapIntensity = 0.7;
+  // Water draws after the opaque scene (on layer 1) and clears alpha, which tells the
+  // post-processing not to darken it again with ambient occlusion.
+  material.blending = THREE.CustomBlending;
+  material.blendSrc = THREE.SrcAlphaFactor;
+  material.blendDst = THREE.OneMinusSrcAlphaFactor;
+  material.blendSrcAlpha = THREE.ZeroFactor;
+  material.blendDstAlpha = THREE.ZeroFactor;
+  material.defines = { SSR_STEPS: ssrSteps };
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
@@ -232,7 +245,53 @@ export function createWaterMaterial(uniforms: SurfaceUniforms) {
         uniform float uTime;
         uniform float uWind;
         uniform vec2 uWindDir;
-        uniform float uRain;`,
+        uniform float uRain;
+        uniform sampler2D tLit;
+        uniform vec2 uInvScreen;
+        uniform mat4 uProj;
+        #ifndef SSR_STEPS
+          #define SSR_STEPS 40
+        #endif
+        float wIgn(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+        // March a reflected ray through the depth of the lit scene. Returns colour and a hit weight.
+        vec4 traceReflection(vec3 P, vec3 R) {
+          float maxDist = clamp(-P.z * 1.5, 60.0, 900.0);
+          // Keep the end of the ray in front of the camera.
+          if (R.z > 0.0) maxDist = min(maxDist, (-P.z - 0.5) / R.z);
+          vec3 E = P + R * maxDist;
+          vec4 h0 = uProj * vec4(P, 1.0);
+          vec4 h1 = uProj * vec4(E, 1.0);
+          float k0 = 1.0 / h0.w, k1 = 1.0 / h1.w;
+          vec2 s0 = h0.xy * k0 * 0.5 + 0.5;
+          vec2 s1 = h1.xy * k1 * 0.5 + 0.5;
+          float jitter = wIgn(gl_FragCoord.xy);
+          float tPrev = 0.0;
+          for (int i = 1; i <= SSR_STEPS; i++) {
+            float f = (float(i) - jitter) / float(SSR_STEPS);
+            float t = f * f;
+            vec2 uv = mix(s0, s1, t);
+            if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) break;
+            float rayZ = 1.0 / mix(k0, k1, t);
+            float sceneZ = texture2D(tLit, uv).a;
+            if (rayZ > sceneZ) {
+              float stepZ = abs(rayZ - 1.0 / mix(k0, k1, tPrev));
+              if (rayZ - sceneZ > max(stepZ * 2.0, 1.5 + rayZ * 0.02) || sceneZ > 50000.0) { tPrev = t; continue; }
+              // Refine between the last miss and this hit.
+              float lo = tPrev, hi = t;
+              for (int j = 0; j < 5; j++) {
+                float mid = 0.5 * (lo + hi);
+                vec2 muv = mix(s0, s1, mid);
+                if (1.0 / mix(k0, k1, mid) > texture2D(tLit, muv).a) hi = mid; else lo = mid;
+              }
+              vec2 huv = mix(s0, s1, hi);
+              vec2 edge = smoothstep(0.0, 0.07, huv) * smoothstep(1.0, 0.93, huv);
+              float fade = edge.x * edge.y * smoothstep(1.0, 0.8, hi);
+              return vec4(texture2D(tLit, huv).rgb, fade);
+            }
+            tPrev = t;
+          }
+          return vec4(0.0);
+        }`,
       )
       .replace(
         "#include <color_fragment>",
@@ -269,7 +328,11 @@ export function createWaterMaterial(uniforms: SurfaceUniforms) {
           vec3 flowing = mix(fb, fa, wgt);
           vec3 sa = texture2D(normalMap, uv + uWindDir * uTime * 0.018).xyz * 2.0 - 1.0;
           vec3 sb = texture2D(normalMap, uv * 0.47 - vec2(uWindDir.y, -uWindDir.x) * uTime * 0.011 + 0.5).xyz * 2.0 - 1.0;
-          vec3 still = normalize(vec3(sa.xy + sb.xy, sa.z * sb.z));
+          vec3 sc = texture2D(normalMap, uv * 0.11 + vec2(-uWindDir.y, uWindDir.x) * uTime * 0.004 + 0.21).xyz * 2.0 - 1.0;
+          vec3 still = normalize(vec3(sa.xy + sb.xy + sc.xy * 1.4, sa.z * sb.z));
+          // Patches of calmer and rougher water break up the repeat.
+          float patchy = texture2D(normalMap, uv * 0.031 + uTime * 0.0015).a;
+          still.xy *= mix(0.45, 1.5, smoothstep(0.25, 0.75, patchy));
           vec3 mapN = normalize(mix(still, flowing, moving));
           // Rain stipples the surface.
           float drops = uRain * (texture2D(normalMap, uv * 5.3 + vec2(uTime * 0.7, -uTime * 0.5)).x - 0.5);
@@ -281,16 +344,35 @@ export function createWaterMaterial(uniforms: SurfaceUniforms) {
       .replace(
         "#include <opaque_fragment>",
         `{
-          vec3 viewDir = normalize(vViewPosition);
-          float ndv = clamp(dot(normal, viewDir), 0.0, 1.0);
+          // Traced water: refraction through the body of water and reflection of the scene.
+          vec3 P = -vViewPosition;
+          vec3 V = normalize(vViewPosition);
+          float ndv = clamp(dot(normal, V), 0.0, 1.0);
           float fresnel = 0.02 + 0.98 * pow(1.0 - ndv, 5.0);
-          float clarity = mix(0.85, 0.32, sea);
-          float body = 1.0 - exp(-max(vDepth, 0.0) * clarity);
-          diffuseColor.a = clamp(max(max(body * 0.95, fresnel), foam), 0.0, 1.0) * smoothstep(-0.02, 0.06, vDepth);
-          // Rivers and ponds reflect their banks and trees at low angles, not open sky.
-          // Without real reflections, darken those glancing reflections instead.
-          float banks = mix(0.45, 0.9, sea);
-          outgoingLight *= mix(banks, 1.0, smoothstep(0.04, 0.45, ndv));
+          vec2 suv = gl_FragCoord.xy * uInvScreen;
+          float waterDist = -P.z;
+
+          // Refraction: bend the view by the ripples, but never pick up things in front.
+          vec2 bend = normal.xy * clamp(8.0 / waterDist, 0.004, 0.05) * (1.0 - foam);
+          vec4 behind = texture2D(tLit, suv + bend);
+          if (behind.a < waterDist) behind = texture2D(tLit, suv);
+          float through = max(behind.a / max(waterDist, 1e-3) - 1.0, 0.0) * length(P);
+          through = min(through, max(vDepth, 0.0) * 6.0 + 0.5);
+          // Absorption: red goes first, so deep water turns blue-green. Rivers and ponds carry silt.
+          vec3 sigma = mix(vec3(0.55, 0.22, 0.24), vec3(0.42, 0.075, 0.05), sea);
+          vec3 transmit = exp(-sigma * through);
+          vec3 scatter = (reflectedLight.directDiffuse + reflectedLight.indirectDiffuse);
+          vec3 body = behind.rgb * transmit + scatter * (1.0 - transmit);
+
+          // Reflection: the traced scene where the ray hits, the sky lighting where it doesn't.
+          vec3 R = reflect(-V, normal);
+          vec3 env = getIBLRadiance(V, normal, roughnessFactor) / max(envMapIntensity, 1e-3);
+          vec4 traced = traceReflection(P, R);
+          vec3 reflection = mix(env, traced.rgb, traced.a);
+
+          outgoingLight = mix(body, reflection, fresnel) + reflectedLight.directSpecular;
+          outgoingLight = mix(outgoingLight, scatter + reflectedLight.directSpecular * 0.2, foam);
+          diffuseColor.a = smoothstep(-0.02, 0.06, vDepth);
         }
         #include <opaque_fragment>`,
       );
