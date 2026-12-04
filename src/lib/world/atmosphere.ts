@@ -142,6 +142,13 @@ export function createAtmosphere(
   const shadowExtent = 95;
   Object.assign(sun.shadow.camera, { left: -shadowExtent, right: shadowExtent, top: shadowExtent, bottom: -shadowExtent, near: 1, far: 1200 });
   sun.shadow.bias = -0.0004;
+  const shadowBasis = new THREE.Matrix4();
+  const shadowInverse = new THREE.Matrix4();
+  const shadowSnap = new THREE.Vector3();
+  const shadowLook = new THREE.Vector3();
+  const ORIGIN = new THREE.Vector3();
+  const AXIS_Y = new THREE.Vector3(0, 1, 0);
+  const AXIS_Z = new THREE.Vector3(0, 0, 1);
   sun.shadow.normalBias = 0.6;
   scene.add(sun, sun.target);
   const hemi = new THREE.HemisphereLight(0xbfd4ff, 0x40382c, 0);
@@ -331,12 +338,18 @@ export function createAtmosphere(
     else sun.color.setRGB(0.62, 0.72, 1);
     sun.intensity = Math.max(sunStrength, moonStrength);
     sun.castShadow = sun.intensity > 0.05;
-    // Shadow camera follows the viewer, snapped to whole shadow texels so edges don't crawl.
+    // Shadow camera follows the viewer, snapped to whole shadow texels in the light's own frame
+    // (the shadow map is square to the sun, not to the world), so shadows stay put as you move
+    // instead of sliding and shimmering by fractions of a texel.
     const texel = (shadowExtent * 2) / options.shadowSize;
-    const snapX = Math.round(viewer.x / texel) * texel;
-    const snapZ = Math.round(viewer.z / texel) * texel;
-    sun.target.position.set(snapX, viewer.y, snapZ);
-    sun.position.copy(sun.target.position).addScaledVector(lightDir, 500);
+    shadowBasis.lookAt(ORIGIN, shadowLook.copy(lightDir).negate(), Math.abs(lightDir.y) > 0.999 ? AXIS_Z : AXIS_Y);
+    shadowInverse.copy(shadowBasis).invert();
+    shadowSnap.copy(viewer).applyMatrix4(shadowInverse);
+    shadowSnap.x = Math.round(shadowSnap.x / texel) * texel;
+    shadowSnap.y = Math.round(shadowSnap.y / texel) * texel;
+    shadowSnap.applyMatrix4(shadowBasis);
+    sun.target.position.copy(shadowSnap);
+    sun.position.copy(shadowSnap).addScaledVector(lightDir, 500);
     sun.shadow.radius = lerp(1, 6, current.overcast);
 
     hemi.intensity = night * 0.25 + flash * 12;

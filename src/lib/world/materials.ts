@@ -45,6 +45,9 @@ const NOISE_GLSL = /* glsl */ `
 
 export function createTerrainMaterial(uniforms: SurfaceUniforms) {
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.94, metalness: 0 });
+  // Hills cast shadows from the faces turned away from the sun. Sunlit ground then never tests
+  // against its own depth, so it can't shadow itself in stripes (acne), whatever the sun angle.
+  material.shadowSide = THREE.BackSide;
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
@@ -69,7 +72,12 @@ export function createTerrainMaterial(uniforms: SurfaceUniforms) {
         "#include <color_fragment>",
         `#include <color_fragment>
         float camDist = length(vViewPosition);
-        float fine = vNoise(vWorldPos.xz * 2.3) * 0.6 + vNoise(vWorldPos.xz * 7.1) * 0.4;
+        // Ground covered by one pixel, in metres. Each noise layer fades out before it gets finer
+        // than a pixel; otherwise it aliases into moire bands that crawl as the camera moves.
+        vec2 fwXZ = fwidth(vWorldPos.xz);
+        float footprint = max(fwXZ.x, fwXZ.y);
+        #define TERRAIN_FADE(freq) (1.0 - smoothstep(0.18, 0.45, (freq) * footprint))
+        float fine = mix(0.5, vNoise(vWorldPos.xz * 2.3), TERRAIN_FADE(2.3)) * 0.6 + mix(0.5, vNoise(vWorldPos.xz * 7.1), TERRAIN_FADE(7.1)) * 0.4;
         float mid = vNoise(vWorldPos.xz * 0.33);
         float broad = vNoise(vWorldPos.xz * 0.045);
         float detailFade = 1.0 - smoothstep(40.0, 160.0, camDist);
@@ -101,7 +109,7 @@ export function createTerrainMaterial(uniforms: SurfaceUniforms) {
         `#include <normal_fragment_maps>
         // Procedural bump: soil clods and pebbles, fading out with distance.
         {
-          float bumpH = (fine + vNoise(vWorldPos.xz * 19.0) * 0.35 + strata * steep * 1.5) * detailFade * (1.0 - puddle) + ripple * 2.2;
+          float bumpH = (fine + vNoise(vWorldPos.xz * 19.0) * 0.35 * TERRAIN_FADE(19.0) + strata * steep * 1.5) * detailFade * (1.0 - puddle) + ripple * 2.2 * TERRAIN_FADE(1.2);
           vec3 dpdx = dFdx(-vViewPosition);
           vec3 dpdy = dFdy(-vViewPosition);
           float dhdx = dFdx(bumpH);
@@ -110,7 +118,7 @@ export function createTerrainMaterial(uniforms: SurfaceUniforms) {
           vec3 r2 = cross(normal, dpdx);
           float det = dot(dpdx, r1);
           vec3 grad = sign(det) * (dhdx * r1 + dhdy * r2);
-          normal = normalize(abs(det) * normal - grad * 0.025);
+          normal = normalize(abs(det) * normal - grad * 0.016);
         }`,
       );
   };
