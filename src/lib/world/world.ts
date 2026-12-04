@@ -47,6 +47,8 @@ export interface World {
   cycleWeather(): void;
   advanceTime(hours: number): void;
   toggleFly(): void;
+  /** Look around by turning the phone or tablet (device orientation). */
+  setMotionLook(on: boolean): void;
   dispose(): void;
 }
 
@@ -388,6 +390,44 @@ export function createWorld(options: WorldOptions): World | null {
   canvas.addEventListener("pointermove", onPointerMove);
   canvas.addEventListener("pointerup", onPointerUp);
   canvas.addEventListener("pointercancel", onPointerUp);
+
+  // Turn the phone to look around. Device orientation gives an absolute attitude; only the change
+  // since the last reading is applied, so it mixes with dragging and the turn buttons, and
+  // switching it on never jerks the view.
+  let motionLook = false;
+  let lastDevice: { yaw: number; pitch: number } | null = null;
+  const deviceEuler = new THREE.Euler();
+  const deviceQuat = new THREE.Quaternion();
+  const screenQuat = new THREE.Quaternion();
+  const deviceLook = new THREE.Vector3();
+  const TO_CAMERA = new THREE.Quaternion(-Math.sqrt(0.5), 0, 0, Math.sqrt(0.5)); // -90° about X: the camera looks out of the back of the screen
+  const Z_AXIS = new THREE.Vector3(0, 0, 1);
+  function onDeviceOrientation(event: DeviceOrientationEvent) {
+    if (!motionLook || event.alpha === null || event.beta === null || event.gamma === null) return;
+    const deg = Math.PI / 180;
+    deviceEuler.set(event.beta * deg, event.alpha * deg, -event.gamma * deg, "YXZ");
+    deviceQuat.setFromEuler(deviceEuler).multiply(TO_CAMERA);
+    const screenAngle = (screen.orientation?.angle ?? (window as { orientation?: number }).orientation ?? 0) * deg;
+    deviceQuat.multiply(screenQuat.setFromAxisAngle(Z_AXIS, -screenAngle));
+    deviceLook.set(0, 0, -1).applyQuaternion(deviceQuat);
+    const yaw = Math.atan2(-deviceLook.x, -deviceLook.z);
+    const pitch = Math.asin(THREE.MathUtils.clamp(deviceLook.y, -1, 1));
+    if (lastDevice) {
+      // Heading is meaningless looking straight up or down.
+      if (Math.abs(deviceLook.y) < 0.96) {
+        let dYaw = yaw - lastDevice.yaw;
+        dYaw -= Math.round(dYaw / (Math.PI * 2)) * Math.PI * 2;
+        player.yaw += dYaw;
+      }
+      player.pitch = THREE.MathUtils.clamp(player.pitch + (pitch - lastDevice.pitch), -1.3, 1.2);
+    }
+    lastDevice = { yaw, pitch };
+  }
+  window.addEventListener("deviceorientation", onDeviceOrientation);
+  function setMotionLook(on: boolean) {
+    motionLook = on;
+    lastDevice = null;
+  }
 
   function toggleFly() {
     player.flying = !player.flying;
@@ -970,8 +1010,10 @@ export function createWorld(options: WorldOptions): World | null {
       atmosphere.setHours(atmosphere.hours + hours);
     },
     toggleFly,
+    setMotionLook,
     dispose() {
       disposed = true;
+      window.removeEventListener("deviceorientation", onDeviceOrientation);
       cancelAnimationFrame(frame);
       observer.disconnect();
       window.removeEventListener("keydown", onKeyDown);
