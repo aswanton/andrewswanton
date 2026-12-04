@@ -7,6 +7,7 @@ import { mergeVertices, toCreasedNormals } from "three/addons/utils/BufferGeomet
 import { mulberry32 } from "./noise";
 import { barkSurface, cactusSurface, flowerTexture, FLOWER_ATLAS, leafTexture, type LeafKind } from "./textures";
 import { basis, buildTree, PlantGeometry, TREE_SPECS, tube, type Branch } from "./trees";
+import { createSeaFlora } from "./seaflora";
 
 export interface PlantPart {
   near: THREE.BufferGeometry;
@@ -875,6 +876,9 @@ export function createFlora(wind: WindUniforms) {
     ]);
   models.rock = { parts: [{ near: rock(3), far: rock(1), material: rocks }] };
   models.boulder = { parts: [{ near: boulder(3), far: boulder(2), material: rocks }] };
+  // Rock on the sea floor: the same boulders, crusted (see the instance tint).
+  models.reefrock = models.boulder;
+  Object.assign(models, createSeaFlora(wind));
 
   const soft = plantMaterial(wind, { sway: 0.035, doubleSided: true, translucency: 0.45, roughness: 0.7 });
   models.reeds = { parts: [{ near: cattails(true), far: cattails(false), material: soft }] };

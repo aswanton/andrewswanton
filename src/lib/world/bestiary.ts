@@ -1243,6 +1243,134 @@ function whale(): Template {
   });
 }
 
+/** Grey reef shark: grey above, white below, a black trailing edge to the tail. */
+function shark(): Template {
+  const back = lin(0x6b7580);
+  const belly = lin(0xe8e8e4);
+  const dark = lin(0x2a2e34);
+  const L = 1.9;
+  const z = (s: number) => (s - 0.5) * L;
+  return swimmer({
+    length: L,
+    // A stout torpedo, deepest under the first dorsal, with the broad rounded snout of a requiem shark.
+    profile: [
+      [0.0, 0.005, 0.01, 0.01],
+      [0.07, 0.014, 0.022, 0.022],
+      [0.18, 0.034, 0.048, 0.044],
+      [0.33, 0.058, 0.074, 0.066],
+      [0.48, 0.08, 0.092, 0.084],
+      [0.6, 0.087, 0.097, 0.088],
+      [0.72, 0.082, 0.086, 0.074],
+      [0.83, 0.07, 0.068, 0.055],
+      [0.91, 0.054, 0.048, 0.036],
+      [0.96, 0.036, 0.03, 0.022],
+      [0.988, 0.016, 0.014, 0.01],
+      [1.0, 0.004, 0.005, 0.003],
+    ],
+    vertical: false,
+    eye: [0.91, 0.012, 0.042],
+    surface: "skin",
+    beat: 0.9,
+    fins: (k: FinKit) => {
+      const [body, t1, t2, t3] = k.bones;
+      const top = (s: number) => k.at(s).add(V(0, k.size(s)[1] * 0.92, 0));
+      const bottom = (s: number) => k.at(s).add(V(0, -k.size(s)[2] * 0.9, 0));
+      // Tall first dorsal, swept back.
+      finSurface(k.skin, top(0.58), V(0, 0.12 * L, -0.07 * L), V(0, 0, 1), [[0, 0.13 * L, 0, 0.008 * L], [0.5, 0.085 * L, -0.03 * L, 0.006 * L], [1, 0.025 * L, -0.07 * L, 0.003 * L]], () => [[body, 0.7], [t1, 0.3]], R.fin);
+      finSurface(k.skin, top(0.24), V(0, 0.035 * L, -0.012 * L), V(0, 0, 1), [[0, 0.04 * L, 0, 0.004 * L], [1, 0.014 * L, -0.012 * L, 0.002 * L]], only(t2), R.fin);
+      // Tail: the upper lobe longer than the lower (heterocercal), as in all requiem sharks.
+      finSurface(k.skin, k.at(0.03), V(0, 0.19 * L, -0.12 * L), V(0, 0, 1), [[0, 0.07 * L, 0, 0.008 * L], [0.5, 0.05 * L, -0.012 * L, 0.005 * L], [1, 0.014 * L, -0.03 * L, 0.002 * L]], only(t3), R.fin);
+      finSurface(k.skin, k.at(0.05), V(0, -0.1 * L, -0.05 * L), V(0, 0, 1), [[0, 0.06 * L, 0, 0.007 * L], [0.6, 0.04 * L, -0.012 * L, 0.004 * L], [1, 0.012 * L, -0.024 * L, 0.002 * L]], only(t3), R.fin);
+      for (const sx of [-1, 1]) {
+        // Long sickle-shaped pectorals.
+        finSurface(k.skin, bottom(0.72).add(V(sx * 0.045 * L, 0.01 * L, 0)), V(sx * 0.17 * L, -0.06 * L, -0.08 * L), V(0, 0, 1), [[0, 0.09 * L, 0, 0.007 * L], [0.6, 0.06 * L, -0.03 * L, 0.005 * L], [1, 0.018 * L, -0.06 * L, 0.002 * L]], only(body), R.fin);
+        finSurface(k.skin, bottom(0.4).add(V(sx * 0.025 * L, 0, 0)), V(sx * 0.04 * L, -0.035 * L, -0.03 * L), V(0, 0, 1), [[0, 0.04 * L, 0, 0.004 * L], [1, 0.015 * L, -0.02 * L, 0.002 * L]], only(t1), R.fin);
+      }
+      finSurface(k.skin, bottom(0.22), V(0, -0.035 * L, -0.015 * L), V(0, 0, 1), [[0, 0.035 * L, 0, 0.003 * L], [1, 0.012 * L, -0.015 * L, 0.002 * L]], only(t2), R.fin);
+    },
+    paint: (p, n, region) => {
+      if (region === R.eye) return BLACK;
+      let c = mixRgb(belly, back, smooth(-0.35, 0.05, n.y));
+      if (region === R.fin) {
+        c = mixRgb(back, belly, under(n) * 0.4);
+        // Black trailing margin on the tail.
+        if (p.z < z(0.08)) c = mixRgb(c, dark, smooth(z(0.06), z(-0.05), p.z) * 0.9);
+      }
+      // Five gill slits behind the head.
+      const g = (p.z - z(0.76)) / (0.014 * L);
+      if (g > 0 && g < 5 && Math.abs(n.x) > 0.45 && p.y > -0.02 * L && p.y < 0.035 * L) {
+        const f = g - Math.floor(g);
+        if (f < 0.22) c = shade(c, 0.55);
+      }
+      return shade(c, mottle(p, 4, 0.08));
+    },
+  });
+}
+
+/** Whale shark: the largest fish, dark blue-grey with a checkerboard of pale spots and stripes. */
+function whaleShark(): Template {
+  const back = lin(0x3c4a58);
+  const belly = lin(0xdcdcd6);
+  const spot = lin(0xd8dcd8);
+  const L = 8;
+  const z = (s: number) => (s - 0.5) * L;
+  return swimmer({
+    length: L,
+    profile: [
+      [0.0, 0.004, 0.01, 0.01],
+      [0.08, 0.012, 0.022, 0.02],
+      [0.2, 0.03, 0.046, 0.04],
+      [0.35, 0.058, 0.07, 0.064],
+      [0.5, 0.08, 0.084, 0.078],
+      [0.65, 0.092, 0.085, 0.078],
+      [0.78, 0.093, 0.07, 0.064],
+      [0.88, 0.087, 0.052, 0.05],
+      [0.95, 0.073, 0.036, 0.036],
+      [0.99, 0.055, 0.022, 0.022],
+      [1.0, 0.035, 0.01, 0.01],
+    ],
+    vertical: false,
+    eye: [0.94, 0.0, 0.068],
+    surface: "skin",
+    beat: 0.35,
+    fins: (k: FinKit) => {
+      const [body, t1, t2, t3] = k.bones;
+      const top = (s: number) => k.at(s).add(V(0, k.size(s)[1] * 0.92, 0));
+      const bottom = (s: number) => k.at(s).add(V(0, -k.size(s)[2] * 0.9, 0));
+      finSurface(k.skin, top(0.45), V(0, 0.09 * L, -0.06 * L), V(0, 0, 1), [[0, 0.11 * L, 0, 0.01 * L], [0.5, 0.07 * L, -0.025 * L, 0.007 * L], [1, 0.02 * L, -0.05 * L, 0.003 * L]], () => [[body, 0.4], [t1, 0.6]], R.fin);
+      finSurface(k.skin, top(0.24), V(0, 0.03 * L, -0.012 * L), V(0, 0, 1), [[0, 0.035 * L, 0, 0.004 * L], [1, 0.012 * L, -0.012 * L, 0.002 * L]], only(t2), R.fin);
+      finSurface(k.skin, k.at(0.03), V(0, 0.17 * L, -0.08 * L), V(0, 0, 1), [[0, 0.07 * L, 0, 0.008 * L], [0.5, 0.05 * L, -0.012 * L, 0.005 * L], [1, 0.015 * L, -0.025 * L, 0.002 * L]], only(t3), R.fin);
+      finSurface(k.skin, k.at(0.04), V(0, -0.12 * L, -0.05 * L), V(0, 0, 1), [[0, 0.065 * L, 0, 0.007 * L], [0.6, 0.045 * L, -0.012 * L, 0.004 * L], [1, 0.014 * L, -0.022 * L, 0.002 * L]], only(t3), R.fin);
+      for (const sx of [-1, 1]) {
+        finSurface(k.skin, bottom(0.7).add(V(sx * 0.06 * L, 0.01 * L, 0)), V(sx * 0.16 * L, -0.05 * L, -0.06 * L), V(0, 0, 1), [[0, 0.09 * L, 0, 0.008 * L], [0.6, 0.06 * L, -0.02 * L, 0.005 * L], [1, 0.02 * L, -0.045 * L, 0.002 * L]], only(body), R.fin);
+      }
+    },
+    paint: (p, n, region) => {
+      if (region === R.eye) return BLACK;
+      let c = mixRgb(belly, back, smooth(-0.45, -0.05, n.y));
+      const dorsalSide = smooth(-0.3, 0.1, n.y);
+      // The wide mouth across the front of the flat head.
+      if (p.z > z(0.985) && Math.abs(p.y) < 0.006 * L) return lin(0x1a1c20);
+      if (region !== R.fin) {
+        // Pale vertical stripes with rows of spots between, like a checkerboard.
+        const ang = Math.atan2(p.y, Math.abs(p.x));
+        const u = p.z / (0.032 * L);
+        const v = ang / 0.22;
+        const stripe = 1 - smooth(0.06, 0.12, Math.abs(u - Math.round(u)));
+        const fu = u * 2 - Math.floor(u * 2) - 0.5;
+        const fv = v - Math.floor(v) - 0.5;
+        const dot = 1 - smooth(0.16, 0.24, Math.hypot(fu, fv));
+        const headSpots = p.z > z(0.8) ? 1 - smooth(0.12, 0.2, Math.hypot((p.z / (0.014 * L)) % 1 - 0.5, ((ang / 0.12) % 1 + 1) % 1 - 0.5)) : 0;
+        const mark = Math.max(p.z > z(0.8) ? 0 : Math.max(stripe * 0.8, dot), headSpots) * dorsalSide;
+        c = mixRgb(c, spot, mark * 0.85);
+      } else {
+        c = mixRgb(back, belly, under(n) * 0.3);
+      }
+      return shade(c, mottle(p, 1.2, 0.12));
+    },
+  });
+}
+
 // ---------- Registry ----------
 
 export interface SpeciesBuilder {
@@ -1275,6 +1403,8 @@ export const BODIES: Record<string, SpeciesBuilder> = {
   fish: { variants: 2, make: trout },
   dolphin: { variants: 1, make: dolphin },
   whale: { variants: 1, make: whale },
+  shark: { variants: 1, make: shark },
+  whaleshark: { variants: 1, make: whaleShark },
 };
 
 export type { Rgb, Paint };

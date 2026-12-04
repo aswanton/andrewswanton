@@ -1,6 +1,9 @@
 // Experiment 003: an endless procedurally generated world. Streams terrain chunks from
 // workers around the viewer, with plants, water, wildlife, sky and weather.
 import * as THREE from "three";
+// First: it hooks every lit material so the sea can light and colour it (see underwater.ts).
+import { newWaterType, swellAmplitude, swellAt, waterTypeFor, waterUniforms, type SwellSample } from "./underwater";
+import { createSeaLife } from "./sealife";
 import { createAtmosphere, type WeatherName } from "./atmosphere";
 import { createFauna } from "./fauna";
 import { createFlora, createWindUniforms } from "./flora";
@@ -20,7 +23,9 @@ export interface HudState {
   x: number;
   z: number;
   heading: number;
-  mode: "walking" | "swimming" | "flying";
+  mode: "walking" | "swimming" | "diving" | "flying";
+  /** Metres below the surface while diving. */
+  depth: number;
   wildlife: string[];
   loading: number;
 }
@@ -166,7 +171,7 @@ export function createWorld(options: WorldOptions): World | null {
 
   function lodFor(ring: number) {
     const segs = ring <= 1 ? 64 : ring <= 3 ? 32 : ring <= 6 ? 16 : 8;
-    const plantRing = ring <= 2 ? 2 : ring <= 3 ? 3 : ring <= 4 ? 4 : ring <= 6 ? 6 : -1;
+    const plantRing = ring <= 1 ? 1 : ring <= 2 ? 2 : ring <= 3 ? 3 : ring <= 4 ? 4 : ring <= 6 ? 6 : -1;
     const near = ring <= 1;
     return { segs, plantRing, near, config: `${segs}|${plantRing}|${near ? 1 : 0}` };
   }
@@ -299,6 +304,15 @@ export function createWorld(options: WorldOptions): World | null {
     flying: false,
     flyHeight: 0,
     bob: 0,
+    /** Under the sea surface, swimming in three dimensions. */
+    diving: false,
+    /** Swimming velocity while diving. */
+    sx: 0,
+    sy: 0,
+    sz: 0,
+    /** Head tilt from the waves while floating. */
+    tiltPitch: 0,
+    tiltRoll: 0,
   };
   // Face whichever way has the longest view (the lowest ground ahead).
   {
@@ -314,7 +328,7 @@ export function createWorld(options: WorldOptions): World | null {
     }
   }
 
-  const debug = { renderer, scene, camera, fx: pipeline.settings, pipeline, terrain, flora, get player() { return player; }, atmosphere, step: (dt: number, n = 1) => { for (let i = 0; i < n; i++) step(dt); } };
+  const debug = { renderer, scene, camera, fx: pipeline.settings, pipeline, terrain, flora, get fauna() { return fauna; }, get player() { return player; }, atmosphere, step: (dt: number, n = 1) => { for (let i = 0; i < n; i++) step(dt); } };
   if (import.meta.env.DEV) (window as any).__world = debug;
   const keys = new Set<string>();
   const KEYMAP: Record<string, string> = {
@@ -324,6 +338,7 @@ export function createWorld(options: WorldOptions): World | null {
     KeyA: "strafeLeft", KeyD: "strafeRight",
     ShiftLeft: "fast", ShiftRight: "fast",
     Space: "jump",
+    KeyC: "dive", KeyX: "dive",
   };
   function onKeyDown(event: KeyboardEvent) {
     const target = event.target as HTMLElement | null;
@@ -390,6 +405,23 @@ export function createWorld(options: WorldOptions): World | null {
 
     terrain.sample(player.x, player.z, probe);
     const swimming = !player.flying && probe.water > probe.height + 1.35;
+    const openSea = swimming && probe.waterKind === WaterKind.Ocean;
+    if (player.diving && !openSea) player.diving = false;
+    if (player.diving) {
+      dive(dt, fast, forward, strafe);
+      return;
+    }
+    // Dive: C, or swim forward looking well down, where there's room.
+    if (openSea && probe.water - probe.height > 2.4 && (keys.has("dive") || (forward > 0 && player.pitch < -0.55))) {
+      player.diving = true;
+      player.sx = -Math.sin(player.yaw) * player.speed * 0.5;
+      player.sz = -Math.cos(player.yaw) * player.speed * 0.5;
+      player.sy = -1.6;
+      player.y = Math.min(player.y, probe.water - 0.2);
+      bubbleBurst = 1;
+      dive(dt, fast, forward, strafe);
+      return;
+    }
     mode = player.flying ? "flying" : swimming ? "swimming" : "walking";
     const base = player.flying ? (fast ? 120 : 35) : swimming ? (fast ? 9 : 2.4) : fast ? 28 : 5.5;
     const target = (forward !== 0 || strafe !== 0 ? base : 0) * (forward < 0 && !strafe ? 0.6 : 1);
@@ -418,7 +450,20 @@ export function createWorld(options: WorldOptions): World | null {
     } else {
       player.flyHeight += (0 - player.flyHeight) * Math.min(1, dt * 1.5);
       const walking = ground + 1.7;
-      const floating = probe.water + 0.4 + Math.sin(performance.now() * 0.0016) * 0.06;
+      // Floating: ride the actual swell (the same waves the water draws), head just clear.
+      let floating = probe.water + 0.4 + Math.sin(performance.now() * 0.0016) * 0.06;
+      let tiltP = 0;
+      let tiltR = 0;
+      if (probe.waterKind === WaterKind.Ocean) {
+        swellAt(player.x, player.z, elapsed, swellAmplitude(probe.water - ground, atmosphere.wind), 0, swell);
+        floating = probe.water + swell.height + 0.28;
+        if (swimming) {
+          tiltP = Math.atan(swell.dx * fx + swell.dz * fz) * 0.55;
+          tiltR = Math.atan(swell.dx * rx + swell.dz * rz) * 0.55;
+        }
+      }
+      player.tiltPitch += (tiltP - player.tiltPitch) * Math.min(1, dt * 3);
+      player.tiltRoll += (tiltR - player.tiltRoll) * Math.min(1, dt * 3);
       eye = (probe.water > ground + 1.35 ? floating : walking) + player.flyHeight;
       // Jump.
       if (keys.has("jump") && player.jump === 0 && !swimming) player.vy = 4.6;
@@ -435,8 +480,88 @@ export function createWorld(options: WorldOptions): World | null {
     player.y += (eye - player.y) * Math.min(1, dt * ease);
     if (player.y < ground + 0.6) player.y = ground + 0.6;
     camera.position.set(player.x, player.y, player.z);
-    camera.rotation.set(player.pitch, player.yaw, Math.sin(player.bob * 0.5) * 0.004, "YXZ");
+    camera.rotation.set(player.pitch + player.tiltPitch, player.yaw, Math.sin(player.bob * 0.5) * 0.004 - player.tiltRoll, "YXZ");
   }
+
+  const swell: SwellSample = { height: 0, dx: 0, dz: 0, ox: 0, oy: 0, oz: 0 };
+  let bubbleBurst = 0;
+
+  /**
+   * Swimming under the sea: the way you look is the way you go. Water is thick, so you speed
+   * up slowly and glide to a stop; the swell rocks you to and fro (less the deeper you are),
+   * and you come up when you reach the surface.
+   */
+  function dive(dt: number, fast: boolean, forward: number, strafe: number) {
+    mode = "diving";
+    const speed = fast ? 4.2 : 1.7;
+    const cp = Math.cos(player.pitch);
+    const lx = -Math.sin(player.yaw) * cp;
+    const ly = Math.sin(player.pitch);
+    const lz = -Math.cos(player.yaw) * cp;
+    const rx = Math.cos(player.yaw);
+    const rz = -Math.sin(player.yaw);
+    const up = (keys.has("jump") ? 1 : 0) - (keys.has("dive") ? 1 : 0);
+    let tx = lx * forward + rx * strafe;
+    let ty = ly * forward + up;
+    let tz = lz * forward + rz * strafe;
+    const len = Math.hypot(tx, ty, tz);
+    if (len > 1) {
+      tx /= len;
+      ty /= len;
+      tz /= len;
+    }
+    const k = 1 - Math.exp(-dt * (len > 0 ? 1.5 : 0.8));
+    player.sx += (tx * speed - player.sx) * k;
+    player.sy += (ty * speed - player.sy) * k;
+    player.sz += (tz * speed - player.sz) * k;
+    // Close to neutral buoyancy: a slow drift up when you stop finning.
+    if (len === 0) player.sy += 0.05 * dt;
+
+    let nx = player.x + player.sx * dt;
+    let nz = player.z + player.sz * dt;
+    terrain.sample(nx, nz, probe);
+    if (probe.waterKind !== WaterKind.Ocean || probe.water - probe.height < 1.2) {
+      // The shore: slide along it rather than swim into the beach.
+      nx = player.x;
+      nz = player.z;
+      player.sx *= 0.3;
+      player.sz *= 0.3;
+      terrain.sample(nx, nz, probe);
+    }
+    player.x = nx;
+    player.z = nz;
+    let y = player.y + player.sy * dt;
+    const ground = probe.height;
+    if (y < ground + 0.7) {
+      y = ground + 0.7;
+      player.sy = Math.max(player.sy, 0);
+    }
+    const below = Math.max(0, probe.water - y);
+    swellAt(player.x, player.z, elapsed, swellAmplitude(probe.water - ground, atmosphere.wind), below, swell);
+    const surfaceY = probe.water + swell.height;
+    if (y > surfaceY - 0.5) {
+      if (player.sy > -0.1 && up >= 0 && !(forward > 0 && player.pitch < -0.3)) {
+        // Break the surface.
+        player.diving = false;
+        player.speed = Math.hypot(player.sx, player.sz);
+        player.y = surfaceY + 0.28;
+        surfaced = 1;
+        camera.position.set(player.x, player.y, player.z);
+        return;
+      }
+      y = surfaceY - 0.5;
+    }
+    player.y = y;
+    player.speed = Math.hypot(player.sx, player.sz);
+    // A swimmer's rhythm: a slow rock with each kick.
+    const effort = Math.min(1, Math.hypot(player.sx, player.sy, player.sz) / 2);
+    player.bob += dt * (0.9 + effort * 1.6);
+    player.tiltPitch += (0 - player.tiltPitch) * Math.min(1, dt * 2);
+    player.tiltRoll += (0 - player.tiltRoll) * Math.min(1, dt * 2);
+    camera.position.set(player.x + swell.ox, player.y + swell.oy * 0.8 + Math.sin(player.bob) * 0.03 * effort, player.z + swell.oz);
+    camera.rotation.set(player.pitch + Math.sin(player.bob) * 0.008 * effort, player.yaw, Math.sin(player.bob * 0.5) * 0.012 * effort + swell.ox * 0.01, "YXZ");
+  }
+  let surfaced = 0;
 
   // ---------- Streaming ----------
   let loading = 1;
@@ -657,7 +782,12 @@ export function createWorld(options: WorldOptions): World | null {
     const diurnal = Math.sin(((hours - 9) / 24) * Math.PI * 2) * 5;
     const celsius = -12 + probe.temperature * 45 + diurnal - atmosphere.precipitation * 3;
     const inWater = probe.water > probe.height;
-    const biome = inWater && probe.waterKind === WaterKind.Pond ? "Pond" : inWater && probe.waterKind === WaterKind.River ? "River" : BIOME_NAMES[probe.biome];
+    let biome = inWater && probe.waterKind === WaterKind.Pond ? "Pond" : inWater && probe.waterKind === WaterKind.River ? "River" : BIOME_NAMES[probe.biome];
+    if (mode === "diving") {
+      const floor = probe.water - probe.height;
+      const t = probe.temperature;
+      biome = t >= 0.56 && floor < 26 ? "Coral reef" : t < 0.52 && t >= 0.12 && floor < 22 ? "Kelp forest" : t >= 0.36 && floor < 9 ? "Seagrass meadow" : "Open ocean";
+    }
     options.onHud({
       biome,
       weather: atmosphere.weatherLabel,
@@ -669,7 +799,8 @@ export function createWorld(options: WorldOptions): World | null {
       z: Math.round(player.z),
       heading: ((-player.yaw * 180) / Math.PI % 360 + 360) % 360,
       mode,
-      wildlife: [...new Set(fauna.nearby())].slice(0, 4),
+      depth: mode === "diving" ? Math.max(0, Math.round(-camera.position.y)) : 0,
+      wildlife: [...new Set(mode === "diving" ? [...fauna.nearby(), ...seaLife.nearby(camera.position)] : fauna.nearby())].slice(0, 4),
       loading,
     });
   }
@@ -684,14 +815,76 @@ export function createWorld(options: WorldOptions): World | null {
     pipeline.setSize(buffer.x, buffer.y);
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
+    pixelScale = buffer.y / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
     if (mapCanvas) {
       const css = mapCanvas.clientWidth || 150;
       mapCanvas.width = mapCanvas.height = Math.round(css * Math.min(2, window.devicePixelRatio));
     }
   }
+  let pixelScale = 600;
   const observer = new ResizeObserver(resize);
   observer.observe(stage);
   resize();
+
+  // ---------- The sea ----------
+  const waterType = newWaterType();
+  const seaProbe = newSample();
+  const skyIrradiance = new THREE.Vector3();
+  const whiteBalance = new THREE.Vector3(1, 1, 1);
+  const balanceTarget = new THREE.Vector3();
+  const adaptTarget = new THREE.Vector3();
+  const seaLife = createSeaLife(scene, terrain, seed, lowEnd);
+  /** Updates the shared water uniforms; true while the camera is under the sea. */
+  function updateWater(dt: number) {
+    terrain.sample(camera.position.x, camera.position.z, seaProbe);
+    const under = seaProbe.waterKind === WaterKind.Ocean && camera.position.y < seaProbe.water - 0.05 && player.diving;
+    waterTypeFor(seaProbe.temperature, waterType);
+    const u = waterUniforms;
+    u.uwTime.value = elapsed;
+    u.uwOn.value = under ? 1 : 0;
+    u.uwKd.value.copy(waterType.kd);
+    u.uwSigma.value.copy(waterType.sigma);
+    // Sunlight bends towards the vertical as it enters the water (Snell's law, n = 1.333).
+    const sun = atmosphere.sunDirection;
+    const horizontal = Math.hypot(sun.x, sun.z);
+    const sinW = Math.min(0.99, horizontal / 1.333);
+    const scale = horizontal > 1e-4 ? sinW / horizontal : 0;
+    u.uwSunDir.value.set(sun.x * scale, Math.sqrt(1 - sinW * sinW), sun.z * scale);
+    const sunUp = Math.max(0, sun.y);
+    // Light arriving at the surface: direct sun plus the sky.
+    skyIrradiance.set(atmosphere.skyColor.r, atmosphere.skyColor.g, atmosphere.skyColor.b).multiplyScalar(1.4);
+    skyIrradiance.x += sunRadiance.r * sunUp * 0.5;
+    skyIrradiance.y += sunRadiance.g * sunUp * 0.5;
+    skyIrradiance.z += sunRadiance.b * sunUp * 0.5;
+    u.uwBase.value.copy(skyIrradiance).multiply(waterType.albedo);
+    const clear = 1 - atmosphere.overcast * 0.8;
+    u.uwSunCol.value.set(sunRadiance.r, sunRadiance.g, sunRadiance.b).multiply(waterType.albedo).multiplyScalar(6 * clear * THREE.MathUtils.smoothstep(sun.y, -0.02, 0.1));
+    u.uwCaustic.value = atmosphere.daylight * clear * THREE.MathUtils.smoothstep(sun.y, 0.02, 0.25);
+    atmosphere.setUnderwater(under);
+    // The eye adapts to the blue over a few seconds. Colour constancy gives lit surfaces back much
+    // of what the water took on the way down (applied before the haze, so open water stays blue),
+    // and a gentler white balance takes the edge off the whole picture.
+    if (under) {
+      const d = Math.max(0, -camera.position.y) * 1.1 + 1;
+      const k = waterType.kd;
+      const g = Math.exp(k.y * d * 0.9);
+      adaptTarget.set(Math.min(9, Math.exp(k.x * d * 0.9) / g), 1, Math.max(0.72, Math.exp(k.z * d * 0.9) / g));
+      const g2 = Math.exp(k.y * d * 0.35);
+      balanceTarget.set(Math.min(1.8, Math.exp(k.x * d * 0.35) / g2), 1, Math.max(0.88, Math.exp(k.z * d * 0.35) / g2));
+    } else {
+      adaptTarget.set(1, 1, 1);
+      balanceTarget.set(1, 1, 1);
+    }
+    const adaptRate = under ? Math.min(1, dt * 0.6) : 1;
+    whiteBalance.lerp(balanceTarget, adaptRate);
+    u.uwAdapt.value.lerp(adaptTarget, adaptRate);
+    surfaced = Math.max(0, surfaced - dt * 0.7);
+    if (bubbleBurst > 0) {
+      seaLife.exhale(camera, 1.6);
+      bubbleBurst = 0;
+    }
+    return under;
+  }
 
   let last = performance.now();
   let elapsed = 0;
@@ -732,9 +925,11 @@ export function createWorld(options: WorldOptions): World | null {
     wind.uWind.value = 0.15 + atmosphere.wind;
     wind.uWindDir.value.copy(atmosphere.windDir);
 
-    fauna.update(dt, camera.position, player.speed, atmosphere.daylight, elapsed);
-
     sunRadiance.copy(atmosphere.light.color).multiplyScalar(atmosphere.light.intensity);
+    const under = updateWater(dt);
+
+    fauna.update(dt, camera.position, player.speed, atmosphere.daylight, elapsed, under);
+    seaLife.update(dt, camera, elapsed, under, player.diving ? Math.hypot(player.sx, player.sy, player.sz) : 0, fauna.predators(), pixelScale);
     pipeline.render(
       {
         sunDirection: atmosphere.sunDirection,
@@ -743,6 +938,9 @@ export function createWorld(options: WorldOptions): World | null {
         visibility: atmosphere.visibility,
         daylight: atmosphere.daylight,
         exposure: renderer.toneMappingExposure,
+        underwater: under ? 1 : 0,
+        surfacing: surfaced,
+        whiteBalance,
       },
       dt,
     );
@@ -781,6 +979,7 @@ export function createWorld(options: WorldOptions): World | null {
       window.removeEventListener("blur", onBlur);
       workers.forEach(({ worker }) => worker.terminate());
       fauna.dispose();
+      seaLife.dispose();
       atmosphere.dispose();
       pipeline.dispose();
       renderer.dispose();

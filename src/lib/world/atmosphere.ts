@@ -65,6 +65,10 @@ export interface Atmosphere {
   readonly light: THREE.DirectionalLight;
   readonly overcast: number;
   readonly visibility: number;
+  /** Average sky radiance just above the horizon (linear, unexposed). */
+  readonly skyColor: THREE.Color;
+  /** Rain and snow stop at the surface. */
+  setUnderwater(under: boolean): void;
   dispose(): void;
 }
 
@@ -417,6 +421,12 @@ export function createAtmosphere(
       return current.precip;
     },
     light: sun,
+    skyColor: fogTarget,
+    setUnderwater(under: boolean) {
+      // Layer 3 is never drawn.
+      rain.mesh.layers.set(under ? 3 : 1);
+      snow.mesh.layers.set(under ? 3 : 1);
+    },
     get overcast() {
       return current.overcast;
     },

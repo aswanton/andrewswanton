@@ -137,6 +137,14 @@ export function createGenerator(terrain: Terrain) {
     return { positions, normals, colors, minY, maxY, water, plants };
   }
 
+  const seaOut = { reef: 0, meadow: 0 };
+  /** Where reefs (patch reefs and coral heads with sand channels between) and seagrass meadows lie. */
+  function seaPattern(x: number, z: number) {
+    seaOut.reef = smoothHash(x / 46, z / 46, 77) * 0.55 + smoothHash(x / 13, z / 13, 78) * 0.3 + smoothHash(x / 4.5, z / 4.5, 79) * 0.15;
+    seaOut.meadow = smoothHash(x / 30, z / 30, 81) * 0.7 + smoothHash(x / 7, z / 7, 82) * 0.3;
+    return seaOut;
+  }
+
   function groundColor(x: number, z: number, h: number, ny: number, out: Float32Array, o: number) {
     const w = s.weights;
     let r = 0;
@@ -156,7 +164,7 @@ export function createGenerator(terrain: Terrain) {
     b *= vary;
 
     // Tundra: moss and lichen between snow patches.
-    const tundra = w[Biome.Tundra];
+    const tundra = w[Biome.Tundra] * smoothstep(-1, 0.3, h);
     if (tundra > 0.05) {
       const snowPatch = smoothstep(0.42, 0.6, smoothHash(x / 7, z / 7, 13) * 0.35 + smoothHash(x / 23, z / 23, 14) * 0.45 + smoothHash(x / 2.3, z / 2.3, 15) * 0.2);
       const t = tundra * snowPatch;
@@ -172,7 +180,7 @@ export function createGenerator(terrain: Terrain) {
     b = lerp(b, ROCK[2], rock);
 
     // Snow where it is cold enough and flat enough to settle.
-    const snow = smoothstep(0.13, 0.04, s.temperature) * smoothstep(0.6, 0.8, ny);
+    const snow = smoothstep(0.13, 0.04, s.temperature) * smoothstep(0.6, 0.8, ny) * smoothstep(-1, 0.3, h);
     r = lerp(r, SNOW[0], snow);
     g = lerp(g, SNOW[1], snow);
     b = lerp(b, SNOW[2], snow);
@@ -189,6 +197,28 @@ export function createGenerator(terrain: Terrain) {
       r = lerp(r, RIVERBED[0], bed);
       g = lerp(g, RIVERBED[1], bed);
       b = lerp(b, RIVERBED[2], bed);
+    } else if (s.waterKind === WaterKind.Ocean && h < -0.4) {
+      // Sea floor: bright coral sand in the tropics, grey-brown silt and gravel in cold seas,
+      // darker under reefs and seagrass.
+      const warm = smoothstep(0.5, 0.66, s.temperature);
+      const sea = seaPattern(x, z);
+      const fine = smoothHash(x / 1.7, z / 1.7, 83);
+      let sr = lerp(0.46, 0.86, warm);
+      let sg = lerp(0.44, 0.81, warm);
+      let sb = lerp(0.38, 0.68, warm);
+      const rubble = smoothstep(0.45, 0.6, sea.reef) * (0.7 + fine * 0.3);
+      sr = lerp(sr, lerp(0.4, 0.6, warm), rubble);
+      sg = lerp(sg, lerp(0.4, 0.55, warm), rubble);
+      sb = lerp(sb, lerp(0.34, 0.45, warm), rubble);
+      const grassy = smoothstep(0.5, 0.35, sea.reef) * smoothstep(0.35, 0.6, sea.meadow) * smoothstep(-0.6, -1.5, h) * smoothstep(-10, -7, h) * smoothstep(0.34, 0.45, s.temperature);
+      sr = lerp(sr, 0.36, grassy * 0.6);
+      sg = lerp(sg, 0.4, grassy * 0.6);
+      sb = lerp(sb, 0.26, grassy * 0.6);
+      const k = smoothstep(-0.4, -2.2, h) * (1 - rock * 0.6);
+      const vary = 0.9 + fine * 0.18;
+      r = lerp(r, sr * vary, k);
+      g = lerp(g, sg * vary, k);
+      b = lerp(b, sb * vary, k);
     } else if (h < 1.2) {
       // Wet sand at the tide line.
       const wet = smoothstep(1.2, 0.2, h);
@@ -321,7 +351,24 @@ export function createGenerator(terrain: Terrain) {
           if (roll >= chance) continue;
           if (plant.minTemperature && probe.temperature < plant.minTemperature) continue;
           let y = probe.height;
-          if (plant.place === "land") {
+          let scaleOverride = 0;
+          if (plant.maxTemperature !== undefined && probe.temperature > plant.maxTemperature) continue;
+          if (plant.place === "sea") {
+            if (probe.waterKind !== WaterKind.Ocean) continue;
+            const depth = probe.water - probe.height;
+            const [d0, d1] = plant.depth ?? [1, 30];
+            if (depth < d0 || depth > d1) continue;
+            // Thin out gently towards the ends of the depth range.
+            const edge = Math.min(depth - d0, d1 - depth) / Math.max(1, (d1 - d0) * 0.2);
+            if (hash2(gx, gz, salt + 7) > Math.min(1, edge)) continue;
+            const reef = seaPattern(x, z);
+            const want = plant.cluster === "reef" ? smoothstep(0.42, 0.54, reef.reef)
+              : plant.cluster === "sand" ? smoothstep(0.5, 0.35, reef.reef) * smoothstep(0.3, 0.55, reef.meadow)
+              : plant.cluster === "kelp" ? smoothstep(0.35, 0.55, reef.reef + 0.15)
+              : smoothstep(0.55, 0.75, reef.reef) + smoothstep(0.7, 0.85, reef.meadow) * 0.3;
+            if (hash2(gx, gz, salt + 8) > want) continue;
+            if (plant.reach && plant.height) scaleOverride = (depth * plant.reach) / plant.height * (0.85 + hash2(gx, gz, salt + 3) * 0.2);
+          } else if (plant.place === "land") {
             if (probe.water > probe.height - 0.25) continue;
           } else if (plant.place === "shore") {
             if (probe.waterKind === WaterKind.None || probe.waterKind === WaterKind.Ocean) continue;
@@ -339,8 +386,16 @@ export function createGenerator(terrain: Terrain) {
           if (normalY[jj * side + ii] < plant.minNormalY) continue;
           void ground;
           if (plant.place === "land" && Math.hypot(x - spawn.x, z - spawn.z) < (plant.castShadow ? 9 : 3)) continue;
-          const scale = lerp(plant.scale[0], plant.scale[1], hash2(gx, gz, salt + 3));
+          const scale = scaleOverride || lerp(plant.scale[0], plant.scale[1], hash2(gx, gz, salt + 3));
           const yaw = hash2(gx, gz, salt + 4) * Math.PI * 2;
+          if (plant.place === "sea") {
+            // Each colony its own colour: the model's colours are the species' range, the
+            // instance picks a place in it (see the sea plant material).
+            const v = 0.8 + hash2(gx, gz, salt + 6) * 0.4;
+            if (plant.tint) list.push(x, y - 0.1, z, yaw, scale, plant.tint[0] * v, plant.tint[1] * v, plant.tint[2] * v);
+            else list.push(x, y - 0.05, z, yaw, scale, v, hash2(gx, gz, salt + 9), hash2(gx, gz, salt + 5));
+            continue;
+          }
           const tint = 0.86 + hash2(gx, gz, salt + 5) * 0.26;
           const warm = hash2(gx, gz, salt + 6) * 0.12;
           list.push(x, y, z, yaw, scale, tint + warm, tint, tint - warm * 0.5);

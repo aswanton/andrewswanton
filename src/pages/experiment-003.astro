@@ -23,7 +23,8 @@ import Base from "../layouts/Base.astro";
                 <tr><th><kbd>←</kbd> <kbd>→</kbd></th><td>turn</td></tr>
                 <tr><th><kbd>Shift</kbd></th><td>travel fast</td></tr>
                 <tr><th><kbd>A</kbd> <kbd>D</kbd></th><td>step sideways (<kbd>W</kbd> <kbd>S</kbd> work too)</td></tr>
-                <tr><th><kbd>Space</kbd></th><td>jump</td></tr>
+                <tr><th><kbd>Space</kbd></th><td>jump; swim up</td></tr>
+                <tr><th><kbd>C</kbd></th><td>dive in the sea, and swim down (or look down and swim forward)</td></tr>
                 <tr><th><kbd>F</kbd></th><td>fly up for a view, and back down</td></tr>
                 <tr><th><kbd>M</kbd></th><td>show or hide the map</td></tr>
                 <tr><th>Drag</th><td>look around</td></tr>
@@ -58,6 +59,8 @@ import Base from "../layouts/Base.astro";
         <button type="button" data-key="fast" aria-label="Travel fast" class="fast">»</button>
         <button type="button" data-key="right" aria-label="Turn right">▶</button>
         <button type="button" data-key="back" aria-label="Back">▼</button>
+        <button type="button" data-key="jump" aria-label="Swim up" class="sea">⤒</button>
+        <button type="button" data-key="dive" aria-label="Dive" class="sea">⤓</button>
       </div>
 
       <div class="loading" id="loading">
@@ -100,7 +103,8 @@ import Base from "../layouts/Base.astro";
       canvas.focus({ preventScroll: true });
     },
     onHud(hud) {
-      place.textContent = hud.mode === "swimming" ? `${hud.biome} · swimming` : hud.biome;
+      place.textContent = hud.mode === "swimming" ? `${hud.biome} · swimming (C to dive)` : hud.mode === "diving" ? `${hud.biome} · diving, ${hud.depth} m` : hud.biome;
+      stage.classList.toggle("at-sea", hud.mode === "swimming" || hud.mode === "diving");
       line.textContent = `${hud.weather} · ${hud.time} · ${hud.temperature} °C · wind ${hud.wind} km/h`;
       animals.textContent = hud.wildlife.length ? `Nearby: ${hud.wildlife.join(", ")}` : "";
       coords.textContent = `${compass[Math.round(hud.heading / 45) % 8]} · ${hud.elevation} m · ${hud.x}, ${hud.z} · seed ${seed}`;
@@ -251,6 +255,10 @@ import Base from "../layouts/Base.astro";
   .pad [data-key="fast"] { grid-column: 2; grid-row: 2; }
   .pad [data-key="right"] { grid-column: 3; grid-row: 2; }
   .pad [data-key="back"] { grid-column: 2; grid-row: 3; }
+  .pad [data-key="jump"] { grid-column: 3; grid-row: 1; }
+  .pad [data-key="dive"] { grid-column: 3; grid-row: 3; }
+  .pad .sea { visibility: hidden; }
+  .stage.at-sea .pad .sea { visibility: visible; }
   @media (pointer: coarse) {
     .pad { display: grid; }
     .hud-coords { bottom: 190px; }

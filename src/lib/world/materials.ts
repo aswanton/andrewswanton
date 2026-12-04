@@ -82,7 +82,13 @@ export function createTerrainMaterial(uniforms: SurfaceUniforms) {
         float settled = uSnow * smoothstep(0.55, 0.85, vWorldNormal.y) * smoothstep(0.25, 0.6, uSnow * 0.8 + mid * 0.4);
         diffuseColor.rgb *= 1.0 - uWet * 0.38 * (1.0 - settled);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.89, 0.93), settled);
-        float puddle = uWet * smoothstep(0.6, 0.8, broad * 0.5 + mid * 0.5) * smoothstep(0.92, 0.98, vWorldNormal.y);`,
+        float puddle = uWet * smoothstep(0.6, 0.8, broad * 0.5 + mid * 0.5) * smoothstep(0.92, 0.98, vWorldNormal.y);
+        // Sea floor: wave-built sand ripples, crests a hand's width apart, square to the swell,
+        // fading out where the bottom gets deep and still.
+        float seaFloor = smoothstep(-0.4, -1.6, vWorldPos.y) * smoothstep(0.85, 0.97, vWorldNormal.y) * (1.0 - smoothstep(25.0, 45.0, -vWorldPos.y));
+        float ripplePhase = dot(vWorldPos.xz, vec2(0.94, 0.34)) * 7.5 + vNoise(vWorldPos.xz * 0.35) * 6.0 + vNoise(vWorldPos.xz * 1.7) * 1.2;
+        float ripple = (pow(0.5 + 0.5 * sin(ripplePhase), 1.6) - 0.4) * seaFloor * (1.0 - smoothstep(25.0, 70.0, camDist)) * smoothstep(0.3, 0.6, mid + 0.25);
+        diffuseColor.rgb *= 1.0 + ripple * 0.12;`,
       )
       .replace(
         "#include <roughnessmap_fragment>",
@@ -95,7 +101,7 @@ export function createTerrainMaterial(uniforms: SurfaceUniforms) {
         `#include <normal_fragment_maps>
         // Procedural bump: soil clods and pebbles, fading out with distance.
         {
-          float bumpH = (fine + vNoise(vWorldPos.xz * 19.0) * 0.35 + strata * steep * 1.5) * detailFade * (1.0 - puddle);
+          float bumpH = (fine + vNoise(vWorldPos.xz * 19.0) * 0.35 + strata * steep * 1.5) * detailFade * (1.0 - puddle) + ripple * 2.2;
           vec3 dpdx = dFdx(-vViewPosition);
           vec3 dpdy = dFdy(-vViewPosition);
           float dhdx = dFdx(bumpH);
@@ -193,7 +199,12 @@ export function createWaterMaterial(uniforms: SurfaceUniforms, ssrSteps = 40) {
     depthWrite: false,
     normalMap,
     normalScale: new THREE.Vector2(0.6, 0.6),
+    // The sea is seen from below too, when diving.
+    side: THREE.DoubleSide,
   });
+  // One pass for both faces: three draws transparent double-sided materials back faces first in a
+  // pass that flips the winding, which would make gl_FrontFacing true from below.
+  material.forceSinglePass = true;
   // Water draws after the opaque scene (on layer 1) and clears alpha, which tells the
   // post-processing not to darken it again with ambient occlusion.
   material.blending = THREE.CustomBlending;
@@ -201,7 +212,7 @@ export function createWaterMaterial(uniforms: SurfaceUniforms, ssrSteps = 40) {
   material.blendDst = THREE.OneMinusSrcAlphaFactor;
   material.blendSrcAlpha = THREE.ZeroFactor;
   material.blendDstAlpha = THREE.ZeroFactor;
-  material.defines = { SSR_STEPS: ssrSteps };
+  material.defines = { SSR_STEPS: ssrSteps, UW_NO_LIGHT: 1 };
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
@@ -343,7 +354,47 @@ export function createWaterMaterial(uniforms: SurfaceUniforms, ssrSteps = 40) {
       )
       .replace(
         "#include <opaque_fragment>",
-        `{
+        `if (!gl_FrontFacing) {
+          // From below. Light from above bends as it leaves the water, so the whole sky is
+          // squeezed into a bright circle overhead, Snell's window, about 97 degrees across.
+          // Outside it the surface is a mirror (total internal reflection) of the water below.
+          vec3 P = -vViewPosition;
+          vec3 V = normalize(vViewPosition);
+          vec3 I = -V;
+          // Seen from below, refraction magnifies every ripple: the sky and sun break up and dance.
+          vec3 ng = normalize(cross(dFdx(P), dFdy(P)));
+          if (dot(ng, V) < 0.0) ng = -ng;
+          vec3 n = normalize(ng + (normal - ng) * 2.6);
+          if (dot(n, V) < 0.05) n = normalize(n + ng * (0.05 - dot(n, V)));
+          vec3 Tr = refract(I, n, 1.333);
+          vec3 Rf = reflect(I, n);
+          float cosI = clamp(dot(n, V), 0.0, 1.0);
+          float F = 1.0;
+          if (dot(Tr, Tr) > 1e-4) {
+            float cosT = clamp(dot(-n, Tr), 0.0, 1.0);
+            float rs = (1.333 * cosI - cosT) / (1.333 * cosI + cosT);
+            float rp = (1.333 * cosT - cosI) / (1.333 * cosT + cosI);
+            F = clamp(0.5 * (rs * rs + rp * rp), 0.0, 1.0);
+          }
+          vec3 sky = vec3(0.0);
+          #if defined( USE_ENVMAP ) && defined( ENVMAP_TYPE_PMREM )
+            sky = textureLod(envMap, envMapRotation * transformDirectionByInverseViewMatrix(Tr, viewMatrix), 0.0).rgb;
+          #endif
+          #if NUM_DIR_LIGHTS > 0
+            float sunDot = max(dot(Tr, directionalLights[0].direction), 0.0);
+            sky += directionalLights[0].color * (pow(sunDot, 700.0) * 40.0 + pow(sunDot, 60.0) * 1.4 + pow(sunDot, 10.0) * 0.15);
+          #endif
+          vec3 RfW = transformDirectionByInverseViewMatrix(Rf, viewMatrix);
+          vec3 mirror = uwInscatter(RfW, -cameraPosition.y);
+          vec4 tracedU = traceReflection(P, Rf);
+          mirror = mix(mirror, tracedU.rgb, tracedU.a * 0.8);
+          // The window gathers the whole bright hemisphere into a smaller circle, so it is brighter
+          // still than the sky looks from above.
+          outgoingLight = sky * 1.2 * (1.0 - F) + mirror * F;
+          // Foam and whitecaps read as soft bright patches against the light.
+          outgoingLight = mix(outgoingLight, vec3(dot(sky, vec3(0.3)) * 0.25 + 0.02), foam * 0.6);
+          diffuseColor.a = 1.0;
+        } else {
           // Traced water: refraction through the body of water and reflection of the scene.
           vec3 P = -vViewPosition;
           vec3 V = normalize(vViewPosition);

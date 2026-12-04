@@ -28,12 +28,16 @@ interface Kind {
   run: number;
   /** Distance at which they notice you and run. 0 = never. */
   shy: number;
-  gait: "walk" | "hop" | "fly" | "soar" | "swim" | "leap" | "paddle" | "wade";
+  gait: "walk" | "hop" | "fly" | "soar" | "swim" | "leap" | "paddle" | "wade" | "cruise";
   stride: number;
   /** Height above ground (air) or below the surface (swimmers). */
   altitude?: [number, number];
   /** Wading birds: height of the body above their feet. */
   stand?: number;
+  /** Sea creatures: the water temperatures (0–1) they live in. */
+  temperature?: [number, number];
+  /** Least water depth they swim in. */
+  minDepth?: number;
 }
 
 interface Member {
@@ -111,7 +115,11 @@ const KINDS: Record<string, Kind> = {
   heron: { name: "grey heron", habitat: "shore", herd: [1, 1], walk: 0.4, run: 6, shy: 18, gait: "wade", stride: 0.5, stand: 0.64 },
   fish: { name: "trout", habitat: "pond", herd: [5, 12], walk: 0.8, run: 3, shy: 5, gait: "swim", stride: 0, altitude: [0.25, 1.1] },
   dolphin: { name: "dolphins", habitat: "sea", herd: [3, 6], walk: 6, run: 8, shy: 0, gait: "leap", stride: 0 },
-  whale: { name: "humpback whale", habitat: "sea", herd: [1, 2], walk: 2, run: 3, shy: 0, gait: "leap", stride: 0 },
+  whale: { name: "humpback whale", habitat: "sea", herd: [1, 2], walk: 1.6, run: 3, shy: 0, gait: "cruise", stride: 0, altitude: [5, 14], minDepth: 18 },
+  // Grey reef sharks patrol reef edges in warm water; whale sharks, the largest fish, cruise
+  // slowly just under the surface filtering plankton.
+  shark: { name: "grey reef shark", habitat: "sea", herd: [1, 3], walk: 1.1, run: 4, shy: 0, gait: "cruise", stride: 0, altitude: [3, 12], temperature: [0.5, 1], minDepth: 5 },
+  whaleshark: { name: "whale shark", habitat: "sea", herd: [1, 1], walk: 1.0, run: 1.5, shy: 0, gait: "cruise", stride: 0, altitude: [2, 6], temperature: [0.58, 1], minDepth: 9 },
 };
 
 for (const [key, kind] of Object.entries(KINDS)) kind.key = key;
@@ -126,13 +134,15 @@ const RESIDENTS: Partial<Record<Biome, [string, number][]>> = {
   [Biome.Savanna]: [["zebra", 3], ["giraffe", 2], ["elephant", 1.5], ["antelope", 3], ["vulture", 2]],
   [Biome.Desert]: [["camel", 2], ["vulture", 2], ["antelope", 0.4]],
   [Biome.Swamp]: [["heron", 3], ["duck", 3], ["deer", 1], ["songbird", 2], ["fish", 2]],
-  [Biome.Beach]: [["gull", 4], ["dolphin", 1]],
-  [Biome.Ocean]: [["dolphin", 2], ["whale", 0.6], ["gull", 2]],
+  [Biome.Beach]: [["gull", 4], ["dolphin", 1], ["shark", 0.8]],
+  [Biome.Ocean]: [["dolphin", 2], ["whale", 0.8], ["gull", 2], ["shark", 1.6], ["whaleshark", 0.5]],
 };
 const WATERSIDE: [string, number][] = [["duck", 2], ["fish", 3], ["heron", 1]];
 
 export interface Fauna {
-  update(dt: number, viewer: THREE.Vector3, viewerSpeed: number, daylight: number, time: number): void;
+  update(dt: number, viewer: THREE.Vector3, viewerSpeed: number, daylight: number, time: number, underwater?: boolean): void;
+  /** Where sharks are, for fish to keep away from. */
+  predators(): THREE.Vector3[];
   /** Names of animals currently nearby, closest first. */
   nearby(): string[];
   dispose(): void;
@@ -157,7 +167,8 @@ export function createFauna(scene: THREE.Scene, terrain: Terrain, seed: number, 
       case "pond":
         return (s.waterKind === WaterKind.Pond || s.waterKind === WaterKind.River || (s.waterKind === WaterKind.Ocean && kind.name === "fish")) && depth > 0.6;
       case "sea":
-        return s.waterKind === WaterKind.Ocean && depth > (kind.name === "whale" ? 18 : 5);
+        if (kind.temperature && (s.temperature < kind.temperature[0] || s.temperature > kind.temperature[1])) return false;
+        return s.waterKind === WaterKind.Ocean && depth > (kind.minDepth ?? 5);
       case "air":
         return true;
     }
@@ -173,17 +184,19 @@ export function createFauna(scene: THREE.Scene, terrain: Terrain, seed: number, 
     return KINDS[list[0][0]];
   }
 
-  function spawn(viewer: THREE.Vector3) {
-    // Try a few spots around the viewer; the land decides who lives there.
+  function spawn(viewer: THREE.Vector3, underwater: boolean) {
+    // Try a few spots around the viewer; the land decides who lives there. Under the sea you
+    // can only see a few tens of metres, so sea creatures come in close.
     for (let attempt = 0; attempt < 10; attempt++) {
       const angle = random() * Math.PI * 2;
-      const dist = 45 + random() * 190;
+      const dist = underwater ? 22 + random() * 45 : 45 + random() * 190;
       const x = viewer.x + Math.cos(angle) * dist;
       const z = viewer.z + Math.sin(angle) * dist;
       terrain.sample(x, z, s);
       const inland = s.waterKind === WaterKind.Pond || s.waterKind === WaterKind.River;
-      const list = inland && s.water > s.height - 0.4 ? WATERSIDE : RESIDENTS[s.biome];
-      if (!list) continue;
+      let list = inland && s.water > s.height - 0.4 ? WATERSIDE : RESIDENTS[s.biome];
+      if (underwater) list = list?.filter(([name]) => KINDS[name].habitat === "sea");
+      if (!list || !list.length) continue;
       const kind = pick(list);
       if (!suits(kind, x, z)) continue;
       // Lean towards the larger end of each herd size.
@@ -229,12 +242,24 @@ export function createFauna(scene: THREE.Scene, terrain: Terrain, seed: number, 
 
   const tmp = new THREE.Vector2();
 
-  function update(dt: number, viewer: THREE.Vector3, viewerSpeed: number, daylight: number, time: number) {
+  function update(dt: number, viewer: THREE.Vector3, viewerSpeed: number, daylight: number, time: number, underwater = false) {
     spawnTimer -= dt;
     if (spawnTimer <= 0) {
       // Fill up quickly at first, then top up as herds wander off.
       spawnTimer = herds.length < maxHerds * 0.6 ? 0.15 : 0.4;
-      if (herds.length < maxHerds) spawn(viewer);
+      // Diving: keep a few sea creatures within sight, making room by letting land herds go.
+      const seaNear = underwater ? herds.filter((h) => h.kind.habitat === "sea" && h.members[0]?.pos.distanceTo(viewer) < 80).length : 0;
+      if (underwater && seaNear < 4) {
+        spawnTimer = 2.5;
+        if (herds.length >= maxHerds) {
+          const far = herds.findIndex((h) => h.kind.habitat !== "sea");
+          if (far >= 0) {
+            for (const m of herds[far].members) disposeBody(m.body);
+            herds.splice(far, 1);
+          }
+        }
+        spawn(viewer, true);
+      } else if (herds.length < maxHerds) spawn(viewer, false);
     }
     insects.update(dt, viewer, daylight, time);
 
@@ -259,6 +284,7 @@ export function createFauna(scene: THREE.Scene, terrain: Terrain, seed: number, 
         chooseTarget(herd, viewer, true);
       } else if (herd.timer <= 0) {
         if (kind.habitat === "air" || kind.habitat === "sea" || kind.gait === "swim") {
+          herd.altitude = kind.altitude ? kind.altitude[0] + random() * (kind.altitude[1] - kind.altitude[0]) : herd.altitude;
           herd.state = "walk";
           chooseTarget(herd, viewer, false);
           herd.timer = 8 + random() * 12;
@@ -387,6 +413,21 @@ export function createFauna(scene: THREE.Scene, terrain: Terrain, seed: number, 
         y = water - Math.min(depth - 0.2, herd.altitude + Math.sin(m.bob) * 0.3);
         break;
       }
+      case "cruise": {
+        // Steady swimming at a depth that drifts slowly, clear of the bottom and the surface.
+        // Whales come up to breathe every few minutes.
+        const breathe = kind.key === "whale" ? Math.max(0, Math.sin(time * 0.035 + m.bob) - 0.85) / 0.15 : 0;
+        const want = water - herd.altitude * (1 - breathe) - 0.6 * breathe + m.offset.y * 0.15 + Math.sin(time * 0.11 + m.bob) * 1.2;
+        const size = body.half * m.scale * 0.5;
+        const target = Math.min(water - size - 0.4 * (1 - breathe), Math.max(ground + size + 1.2, want));
+        const prevY = m.pos.y || target;
+        const ny = prevY + (target - prevY) * Math.min(1, dt * 0.4);
+        pitch = Math.atan2(-(ny - prevY) / Math.max(dt, 1e-3), Math.max(m.speed, 0.4)) * 0.8;
+        m.pos.y = ny;
+        y = ny;
+        roll = Math.sin(time * 0.3 + m.bob) * 0.04;
+        break;
+      }
       case "leap": {
         // Long low arcs: mostly just below the surface, now and then clear of it.
         const big = kind.key === "whale";
@@ -406,6 +447,14 @@ export function createFauna(scene: THREE.Scene, terrain: Terrain, seed: number, 
 
   return {
     update,
+    predators() {
+      predatorList.length = 0;
+      for (const herd of herds) {
+        if (herd.kind.key !== "shark") continue;
+        for (const m of herd.members) predatorList.push(m.body.root.position);
+      }
+      return predatorList;
+    },
     nearby() {
       return herds
         .map((herd) => herd)
@@ -423,6 +472,7 @@ export function createFauna(scene: THREE.Scene, terrain: Terrain, seed: number, 
 }
 
 const lastViewer = new THREE.Vector3();
+const predatorList: THREE.Vector3[] = [];
 
 /** Butterflies and dragonflies by day, fireflies at night, all close to the viewer. */
 function createInsects(scene: THREE.Scene, terrain: Terrain, random: () => number) {
