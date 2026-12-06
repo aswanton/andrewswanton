@@ -11,7 +11,15 @@ import { chunkIndices, type ChunkResult } from "./generate";
 import { createSurfaceUniforms, createTerrainMaterial, createWaterMaterial } from "./materials";
 import { createPipeline } from "./postfx";
 import { CHUNK_SIZE, GRASS_CELL, INSTANCE_STRIDE, PLANTS } from "./species";
-import { Biome, BIOME_NAMES, createTerrain, newSample, WaterKind } from "./terrain";
+import { Biome, BIOME_NAMES, createTerrain, newSample, WaterKind, type Terrain } from "./terrain";
+import type { RouteData } from "../ride/route";
+
+/** Ride mode (Experiment 004): a road through the world and a controller that drives the camera. */
+export interface RideHook {
+  route: RouteData;
+  /** Runs every frame in place of the walking controls; must place the camera. */
+  update(dt: number, ctx: { scene: THREE.Scene; camera: THREE.PerspectiveCamera; terrain: Terrain; elapsed: number }): void;
+}
 
 export interface HudState {
   biome: string;
@@ -39,6 +47,7 @@ export interface WorldOptions {
   onReady?: () => void;
   startHours?: number;
   startWeather?: WeatherName;
+  ride?: RideHook;
 }
 
 export interface World {
@@ -49,6 +58,8 @@ export interface World {
   toggleFly(): void;
   /** Look around by turning the phone or tablet (device orientation). */
   setMotionLook(on: boolean): void;
+  /** A JPEG of the next rendered frame. */
+  capture(): Promise<Blob | null>;
   dispose(): void;
 }
 
@@ -104,9 +115,10 @@ export function createWorld(options: WorldOptions): World | null {
   const camera = new THREE.PerspectiveCamera(65, 1, 0.25, 12000);
   const viewDistance = (quality.rings + 0.5) * CHUNK_SIZE;
 
-  const terrain = createTerrain(seed);
+  const ride = options.ride ?? null;
+  const terrain = createTerrain(seed, ride?.route);
   const probe = newSample();
-  const spawn = terrain.findSpawn();
+  const spawn = ride ? { x: ride.route.xs[0], z: ride.route.zs[0] } : terrain.findSpawn();
 
   const atmosphere = createAtmosphere(renderer, scene, camera, {
     viewDistance,
@@ -136,7 +148,7 @@ export function createWorld(options: WorldOptions): World | null {
   let jobId = 0;
   for (let i = 0; i < workerCount; i++) {
     const worker = new Worker(new URL("./chunk-worker.ts", import.meta.url), { type: "module" });
-    worker.postMessage({ type: "init", seed });
+    worker.postMessage({ type: "init", seed, road: ride?.route ?? null });
     const slot = { worker, busy: false };
     worker.onmessage = (event) => {
       slot.busy = false;
@@ -343,6 +355,7 @@ export function createWorld(options: WorldOptions): World | null {
     KeyC: "dive", KeyX: "dive",
   };
   function onKeyDown(event: KeyboardEvent) {
+    if (ride) return;
     const target = event.target as HTMLElement | null;
     if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) return;
     if (event.metaKey || event.ctrlKey || event.altKey) return;
@@ -370,6 +383,7 @@ export function createWorld(options: WorldOptions): World | null {
   // Drag to look around.
   let dragging: { id: number; x: number; y: number } | null = null;
   function onPointerDown(event: PointerEvent) {
+    if (ride) return;
     dragging = { id: event.pointerId, x: event.clientX, y: event.clientY };
     canvas.setPointerCapture(event.pointerId);
     canvas.focus({ preventScroll: true });
@@ -931,6 +945,7 @@ export function createWorld(options: WorldOptions): World | null {
   let streamTimer = 0;
   let frame = 0;
   let disposed = false;
+  const captures: ((blob: Blob | null) => void)[] = [];
 
   function tick(now: number) {
     if (disposed) return;
@@ -943,7 +958,18 @@ export function createWorld(options: WorldOptions): World | null {
   function step(dt: number) {
     elapsed += dt;
 
-    movePlayer(dt);
+    if (ride) {
+      const px = player.x;
+      const pz = player.z;
+      ride.update(dt, { scene, camera, terrain, elapsed });
+      player.x = camera.position.x;
+      player.z = camera.position.z;
+      player.y = camera.position.y;
+      player.yaw = camera.rotation.y;
+      player.speed = dt > 0 ? Math.hypot(player.x - px, player.z - pz) / dt : 0;
+    } else {
+      movePlayer(dt);
+    }
     streamTimer -= dt;
     if (streamTimer <= 0) {
       stream();
@@ -984,6 +1010,10 @@ export function createWorld(options: WorldOptions): World | null {
       },
       dt,
     );
+    if (captures.length) {
+      const waiting = captures.splice(0);
+      canvas.toBlob((blob) => waiting.forEach((resolve) => resolve(blob)), "image/jpeg", 0.9);
+    }
     drawMap();
 
     if (!ready && loading === 0) {
@@ -1011,6 +1041,9 @@ export function createWorld(options: WorldOptions): World | null {
     },
     toggleFly,
     setMotionLook,
+    capture() {
+      return new Promise((resolve) => captures.push(resolve));
+    },
     dispose() {
       disposed = true;
       window.removeEventListener("deviceorientation", onDeviceOrientation);

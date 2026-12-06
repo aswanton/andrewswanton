@@ -2,6 +2,13 @@
 // and ponds, plus the climate (temperature, moisture) that picks each place's biome.
 // Deterministic for a seed; shared by the chunk worker and the main thread.
 import { clamp, fbm, hash2, ridged, simplex2, smin, smoothstep } from "./noise";
+import { createRoadField, type RoadHit, type RouteData } from "../ride/route";
+
+/** Flat, graded ground each side of a ride's road centreline, then a blend back to the land. */
+const ROAD_FLAT = 5.5;
+/** Banks widen with the depth of a cutting or embankment, up to the road's reach (40 m). */
+const ROAD_BLEND_MIN = 12;
+const ROAD_BLEND_MAX = 34;
 
 export enum Biome {
   Ocean = 0,
@@ -48,6 +55,8 @@ export interface Sample {
   temperature: number;
   /** 0 (arid) to 1 (wet). */
   moisture: number;
+  /** 1 on a ride's road and its verge, fading to 0 a few metres out (no plants there). */
+  road: number;
 }
 
 interface Pond {
@@ -94,10 +103,13 @@ export function newSample(): Sample {
     weights: new Float32Array(BIOME_COUNT),
     temperature: 0.5,
     moisture: 0.5,
+    road: 0,
   };
 }
 
-export function createTerrain(seed: number): Terrain {
+export function createTerrain(seed: number, road?: RouteData | null): Terrain {
+  const roadField = road ? createRoadField(road) : null;
+  const roadHit: RoadHit = { dist: 0, offset: 0, y: 0 };
   const nWarpX = simplex2(seed + 1);
   const nWarpZ = simplex2(seed + 2);
   const nContinent = simplex2(seed + 3);
@@ -255,6 +267,7 @@ export function createTerrain(seed: number): Terrain {
 
   function sample(x: number, z: number, out: Sample = shared): Sample {
     landform(x, z, out, true);
+    out.road = 0;
     const cx = Math.floor(x / POND_CELL);
     const cz = Math.floor(z / POND_CELL);
     for (let i = -1; i <= 1; i++) {
@@ -276,6 +289,19 @@ export function createTerrain(seed: number): Terrain {
           out.water = pond.level;
           out.waterKind = WaterKind.Pond;
         }
+      }
+    }
+    // A ride's road: cut and fill the ground to the road's graded height, then blend back.
+    if (roadField && roadField.query(x, z, roadHit)) {
+      const side = Math.abs(roadHit.offset);
+      const bed = roadHit.y - 0.18;
+      const blend = Math.min(ROAD_BLEND_MAX, Math.max(ROAD_BLEND_MIN, Math.abs(out.height - bed) * 1.6));
+      const t = smoothstep(ROAD_FLAT, ROAD_FLAT + blend, side);
+      out.height = bed + (out.height - bed) * t;
+      out.road = 1 - smoothstep(4.5, 9, side);
+      if (out.water > -Infinity && out.height > out.water - 0.1 && side < ROAD_FLAT + 3) {
+        out.water = -Infinity;
+        out.waterKind = WaterKind.None;
       }
     }
     return out;

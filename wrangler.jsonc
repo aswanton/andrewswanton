@@ -3,9 +3,13 @@
   // Must match the Worker's name in the Cloudflare dashboard.
   "name": "andrewswanton",
   "compatibility_date": "2026-11-01",
-  // Static site only: no Worker script, just the Astro build output.
+  // A static site: the Astro build output is served as is. The small Worker script only
+  // answers /api/* (Strava uploads for Experiment 004); its secrets are set in the dashboard.
+  "main": "worker/index.ts",
   "assets": {
-    "directory": "./dist"
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*"]
   },
   // Wrangler runs this before `deploy` and `preview`, so `dist/` is fresh.
   "build": {

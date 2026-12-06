@@ -179,6 +179,15 @@ export function createGenerator(terrain: Terrain) {
     g = lerp(g, ROCK[1], rock);
     b = lerp(b, ROCK[2], rock);
 
+    // The ride's road verge: packed dusty gravel, then worn grass.
+    if (s.road > 0.6) {
+      // A narrow gravel shoulder (road > 0.75 is within about 5.5 m of the centreline).
+      const verge = smoothstep(0.62, 0.92, s.road) * (0.7 + smoothHash(x / 1.3, z / 1.3, 17) * 0.3);
+      r = lerp(r, 0.47, verge * 0.8);
+      g = lerp(g, 0.43, verge * 0.8);
+      b = lerp(b, 0.37, verge * 0.8);
+    }
+
     // Snow where it is cold enough and flat enough to settle.
     const snow = smoothstep(0.13, 0.04, s.temperature) * smoothstep(0.6, 0.8, ny) * smoothstep(-1, 0.3, h);
     r = lerp(r, SNOW[0], snow);
@@ -343,6 +352,7 @@ export function createGenerator(terrain: Terrain) {
           const x = (gx + 0.1 + hash2(gx, gz, salt + 1) * 0.8) * cell;
           const z = (gz + 0.1 + hash2(gx, gz, salt + 2) * 0.8) * cell;
           terrain.sample(x, z, probe);
+          if (probe.road > 0.02) continue;
           let chance = 0;
           for (const key in plant.chance) {
             const biome = Number(key) as Biome;
@@ -423,7 +433,7 @@ export function createGenerator(terrain: Terrain) {
         const x = (gx + hash2(gx, gz, salt) ) * cell;
         const z = (gz + hash2(gx, gz, salt + 1)) * cell;
         terrain.sample(x, z, probe);
-        if (probe.water > probe.height - 0.08) continue;
+        if (probe.water > probe.height - 0.08 || probe.road > 0.05) continue;
         const roll = hash2(gx, gz, salt + 2);
         let grassChance = 0;
         let flowerChance = 0;
@@ -480,6 +490,12 @@ export function createGenerator(terrain: Terrain) {
         r = lerp(r, 0.95, snow);
         g = lerp(g, 0.96, snow);
         b = lerp(b, 0.98, snow);
+        if (s.road > 0.25) {
+          // The ride's road, drawn pale so it reads at a glance.
+          r = lerp(r, 0.93, 0.85);
+          g = lerp(g, 0.88, 0.85);
+          b = lerp(b, 0.74, 0.85);
+        }
         if (s.water > s.height) {
           const d = clamp((s.water - s.height) / 40, 0, 1);
           r = lerp(0.36, 0.1, d);

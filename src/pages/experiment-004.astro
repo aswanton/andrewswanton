@@ -1,0 +1,1067 @@
+---
+import Base from "../layouts/Base.astro";
+---
+
+<Base
+  title="Experiment 004: Ride the world · Andrew Swanton"
+  description="An indoor cycling game on a road generated through the procedural world. Pair a smart trainer, power meter and heart-rate strap over Bluetooth and the trainer follows the hills."
+>
+  <div class="world-app ride-app">
+    <header class="world-bar">
+      <span class="bar-title"><a class="home" href="/" aria-label="Back to Andrew Swanton">←</a> <span class="label">Experiment 004</span></span>
+      <nav class="bar-tools" aria-label="Ride">
+        <button type="button" data-action="camera" title="Change the view (C)" hidden>View</button>
+        <button type="button" data-action="shot" title="Take a screenshot (K)" hidden>Screenshot</button>
+        <button type="button" data-action="pause" title="Pause (P)" aria-pressed="false" hidden>Pause</button>
+        <button type="button" data-action="finish" title="End the ride" hidden>Finish</button>
+        <details class="help">
+          <summary>How to</summary>
+          <div class="help-panel">
+            <table>
+              <tbody>
+                <tr><th><kbd>↑</kbd> <kbd>↓</kbd></th><td>more or less power, without a trainer (10 W steps)</td></tr>
+                <tr><th><kbd>[</kbd> <kbd>]</kbd></th><td>shift down, up (or the Zwift Click)</td></tr>
+                <tr><th><kbd>←</kbd> <kbd>→</kbd></th><td>move across the road</td></tr>
+                <tr><th><kbd>C</kbd> or <kbd>1</kbd>–<kbd>4</kbd></th><td>change the view</td></tr>
+                <tr><th><kbd>K</kbd></th><td>take a screenshot</td></tr>
+                <tr><th><kbd>P</kbd></th><td>pause</td></tr>
+                <tr><th><kbd>M</kbd></th><td>show or hide the map</td></tr>
+              </tbody>
+            </table>
+            <p>Bluetooth pairing works in Chrome and Edge on a computer or Android, not on iPhone or in Safari.</p>
+          </div>
+        </details>
+      </nav>
+    </header>
+
+    <main class="stage" id="stage">
+      <canvas id="world" tabindex="0" aria-label="A road through a procedurally generated 3D landscape, with your cyclist on it."></canvas>
+      <canvas class="minimap" id="minimap" width="300" height="300" aria-label="Map of the area around you" hidden></canvas>
+
+      <!-- Riding HUD -->
+      <div class="ride-hud" id="hud" hidden>
+        <div class="hud-power">
+          <span class="big"><span id="h-power">0</span><small>W</small></span>
+          <span class="sub"><span id="h-wkg">0.0</span> W/kg<span id="h-virtual" class="virtual" hidden> · keyboard</span></span>
+          <span class="zone" id="h-zone"></span>
+        </div>
+        <dl class="hud-left">
+          <div><dt>Speed</dt><dd><span id="h-speed">0.0</span><small> km/h</small></dd></div>
+          <div><dt>Distance</dt><dd><span id="h-dist">0.00</span><small> km</small></dd></div>
+          <div><dt>Time</dt><dd id="h-time">0:00</dd></div>
+          <div><dt>Climbed</dt><dd><span id="h-climb">0</span><small> m</small></dd></div>
+        </dl>
+        <dl class="hud-right">
+          <div class="hr"><dt>Heart rate</dt><dd><span id="h-hr">--</span><small> bpm</small></dd></div>
+          <div><dt>Cadence</dt><dd><span id="h-cad">--</span><small> rpm</small></dd></div>
+          <div class="gear"><dt>Gear</dt><dd><span id="h-gear">12</span><small> / 24</small></dd></div>
+        </dl>
+        <div class="hud-grade" id="h-grade-box"><span id="h-grade">0.0</span>%</div>
+        <div class="hud-shift" aria-label="Virtual shifting">
+          <button type="button" data-shift="-1" aria-label="Shift to an easier gear">−</button>
+          <button type="button" data-shift="1" aria-label="Shift to a harder gear">+</button>
+        </div>
+        <div class="hud-biome" id="h-biome"></div>
+        <div class="hud-devices" id="h-devices"></div>
+        <canvas class="hud-profile" id="h-profile" aria-label="Elevation profile of the route"></canvas>
+        <div class="hud-toast" id="h-toast" aria-live="polite"></div>
+        <div class="hud-paused" id="h-paused" hidden>Paused</div>
+        <div class="hud-count" id="h-count" hidden></div>
+      </div>
+
+      <!-- Setup and pairing -->
+      <section class="ride-panel setup" id="setup" aria-labelledby="setup-title">
+        <h1 id="setup-title">Ride the world</h1>
+        <p class="lede">A new road through a generated world every ride. Pair your devices, choose a course, and go.</p>
+
+        <div class="recover" id="recover" hidden>
+          <p><b>Unfinished ride.</b> <span id="recover-text"></span></p>
+          <div class="row">
+            <button type="button" id="recover-open">Review and upload</button>
+            <button type="button" class="quiet" id="recover-discard">Discard</button>
+          </div>
+        </div>
+
+        <h2>Devices</h2>
+        <p class="note warn" id="no-bt" hidden>This browser can't use Bluetooth. Use Chrome or Edge on a computer or Android, or ride with the keyboard.</p>
+        <ul class="devices">
+          <li data-kind="trainer"><span class="dev-name"><b>Smart trainer</b><span class="dev-status">Not paired</span></span><span class="dev-read"></span><button type="button">Pair</button></li>
+          <li data-kind="power"><span class="dev-name"><b>Power meter</b><span class="dev-status">Not paired</span></span><span class="dev-read"></span><button type="button">Pair</button></li>
+          <li data-kind="hr"><span class="dev-name"><b>Heart rate</b><span class="dev-status">Not paired</span></span><span class="dev-read"></span><button type="button">Pair</button></li>
+          <li data-kind="cadence"><span class="dev-name"><b>Cadence sensor</b><span class="dev-status">Not paired</span></span><span class="dev-read"></span><button type="button">Pair</button></li>
+          <li data-kind="click"><span class="dev-name"><b>Zwift Click</b><span class="dev-status">Not paired</span></span><span class="dev-read"></span><button type="button">Pair</button></li>
+        </ul>
+        <div class="click-learn" id="click-learn" hidden>
+          <p>Shifting doesn't respond? Teach it your Click's buttons:</p>
+          <div class="row">
+            <button type="button" data-learn="plus">Learn +</button>
+            <button type="button" data-learn="minus">Learn −</button>
+            <button type="button" class="quiet" data-learn="reset">Reset</button>
+          </div>
+          <p class="note" id="click-learn-text"></p>
+        </div>
+        <div class="grid2">
+          <label>Power from <select id="src-power"><option value="auto">Best available</option><option value="power">Power meter</option><option value="trainer">Trainer</option></select></label>
+          <label>Cadence from <select id="src-cadence"><option value="auto">Best available</option><option value="cadence">Cadence sensor</option><option value="power">Power meter</option><option value="trainer">Trainer</option></select></label>
+        </div>
+
+        <h2>Course</h2>
+        <div class="choice" role="radiogroup" aria-label="Terrain">
+          <label><input type="radio" name="profile" value="flat" /> <span><b>Flat</b> rolling roads, gentle grades</span></label>
+          <label><input type="radio" name="profile" value="hilly" /> <span><b>Hilly</b> real climbs and descents</span></label>
+        </div>
+        <div class="choice" role="radiogroup" aria-label="Distance">
+          <label><input type="radio" name="distance" value="10" /> <span><b>10 km</b></span></label>
+          <label><input type="radio" name="distance" value="20" /> <span><b>20 km</b></span></label>
+          <label><input type="radio" name="distance" value="40" /> <span><b>40 km</b></span></label>
+          <label><input type="radio" name="distance" value="80" /> <span><b>Open</b> ride until you stop</span></label>
+        </div>
+        <p class="note" id="course-text"></p>
+        <div class="row"><button type="button" class="quiet" id="new-road">New road</button></div>
+
+        <h2>Rider</h2>
+        <div class="grid2">
+          <label>Weight <span class="unit"><input type="number" id="weight" min="35" max="160" step="0.5" /> kg</span></label>
+          <label>FTP <span class="unit"><input type="number" id="ftp" min="60" max="600" step="5" /> W</span></label>
+          <label>Max heart rate <span class="unit"><input type="number" id="maxhr" min="120" max="230" step="1" /> bpm</span></label>
+          <label>Trainer difficulty <span class="unit"><input type="range" id="difficulty" min="0" max="100" step="5" /> <output id="difficulty-out"></output></span></label>
+        </div>
+        <label class="check"><input type="checkbox" id="vshift" /> Virtual shifting (for a single-speed trainer, such as one with a Zwift Cog)</label>
+        <div class="row"><button type="button" class="quiet" id="reroll">New kit and bike</button></div>
+
+        <h2>Strava</h2>
+        <p class="note" id="strava-text">Checking…</p>
+        <div class="row" id="strava-actions"></div>
+
+        <button type="button" class="start" id="start" disabled>Generating the road…</button>
+      </section>
+
+      <!-- Summary -->
+      <section class="ride-panel summary" id="summary" hidden aria-labelledby="summary-title">
+        <h1 id="summary-title">Ride complete</h1>
+        <dl class="totals" id="totals"></dl>
+        <canvas class="chart" id="chart" aria-label="Power, heart rate and elevation over the ride"></canvas>
+        <canvas class="route-map" id="route-map" aria-label="Map of the route ridden"></canvas>
+        <h2>Screenshots</h2>
+        <p class="note">Strava only lets its partner apps attach photos, so save these and add them to the activity in Strava.</p>
+        <div class="gallery" id="gallery"></div>
+        <h2>Save</h2>
+        <label class="wide">Name <input type="text" id="ride-name" maxlength="120" /></label>
+        <label class="wide">Description <textarea id="ride-desc" rows="2" maxlength="1000"></textarea></label>
+        <div class="row">
+          <button type="button" id="upload" class="start">Upload to Strava</button>
+          <button type="button" id="download">Download GPX</button>
+          <button type="button" class="quiet" id="again">Ride again</button>
+        </div>
+        <p class="note" id="upload-text" aria-live="polite"></p>
+      </section>
+
+      <div class="loading" id="loading">
+        <p class="loading-title">Experiment 004</p>
+        <p class="loading-text" id="loading-text">Building the road…</p>
+      </div>
+    </main>
+  </div>
+</Base>
+
+<script>
+  import { createWorld, type World } from "../lib/world/world";
+  import { createTerrain } from "../lib/world/terrain";
+  import { createCyclist, randomLook, type Cyclist } from "../lib/ride/cyclist";
+  import { findRouteStart, generateRoute, type RouteData, type RouteProfile } from "../lib/ride/route";
+  import { createSensors, type DeviceKind } from "../lib/ride/sensors";
+  import { clearSavedRide, createRideSession, loadSavedRide, type RideSession } from "../lib/ride/session";
+  import { summarize, toGpx, type RideSample } from "../lib/ride/ridefile";
+  import { GEARS } from "../lib/ride/physics";
+
+  const $ = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
+  const canvas = $<HTMLCanvasElement>("#world");
+  const stage = $("#stage");
+  const setup = $("#setup");
+  const summaryPanel = $("#summary");
+  const hud = $("#hud");
+  const loading = $("#loading");
+  const loadingText = $("#loading-text");
+  const startButton = $<HTMLButtonElement>("#start");
+  const minimap = $<HTMLCanvasElement>("#minimap");
+
+  // ---------- Settings ----------
+  interface Settings {
+    weight: number;
+    ftp: number;
+    maxHr: number;
+    difficulty: number;
+    virtualShifting: boolean;
+    profile: RouteProfile;
+    distance: number;
+    look: number;
+  }
+  const defaults: Settings = { weight: 75, ftp: 250, maxHr: 190, difficulty: 50, virtualShifting: false, profile: "hilly", distance: 20, look: Math.floor(Math.random() * 1e9) };
+  const settings: Settings = { ...defaults, ...JSON.parse(localStorage.getItem("ride-settings") ?? "{}") };
+  /** What the ride reads live (the session keeps this object). */
+  const rideSettings = { weight: settings.weight, ftp: settings.ftp, difficulty: settings.difficulty / 100, virtualShifting: settings.virtualShifting };
+  const saveSettings = () => {
+    Object.assign(rideSettings, { weight: settings.weight, ftp: settings.ftp, difficulty: settings.difficulty / 100, virtualShifting: settings.virtualShifting });
+    localStorage.setItem("ride-settings", JSON.stringify(settings));
+  };
+  saveSettings();
+
+  const weight = $<HTMLInputElement>("#weight");
+  const ftp = $<HTMLInputElement>("#ftp");
+  const maxHr = $<HTMLInputElement>("#maxhr");
+  const difficulty = $<HTMLInputElement>("#difficulty");
+  const difficultyOut = $<HTMLOutputElement>("#difficulty-out");
+  const vshift = $<HTMLInputElement>("#vshift");
+  weight.value = String(settings.weight);
+  ftp.value = String(settings.ftp);
+  maxHr.value = String(settings.maxHr);
+  difficulty.value = String(settings.difficulty);
+  difficultyOut.textContent = `${settings.difficulty}%`;
+  vshift.checked = settings.virtualShifting;
+  const numberInput = (input: HTMLInputElement, key: "weight" | "ftp" | "maxHr", min: number, max: number) =>
+    input.addEventListener("change", () => {
+      const value = Number(input.value);
+      if (Number.isFinite(value) && value >= min && value <= max) settings[key] = value;
+      input.value = String(settings[key]);
+      saveSettings();
+    });
+  numberInput(weight, "weight", 35, 160);
+  numberInput(ftp, "ftp", 60, 600);
+  numberInput(maxHr, "maxHr", 120, 230);
+  difficulty.addEventListener("input", () => {
+    settings.difficulty = Number(difficulty.value);
+    difficultyOut.textContent = `${settings.difficulty}%`;
+    saveSettings();
+  });
+  vshift.addEventListener("change", () => {
+    settings.virtualShifting = vshift.checked;
+    saveSettings();
+  });
+  for (const input of document.querySelectorAll<HTMLInputElement>('input[name="profile"]')) {
+    input.checked = input.value === settings.profile;
+    input.addEventListener("change", () => {
+      settings.profile = input.value as RouteProfile;
+      saveSettings();
+      rebuild(true);
+    });
+  }
+  for (const input of document.querySelectorAll<HTMLInputElement>('input[name="distance"]')) {
+    input.checked = Number(input.value) === settings.distance;
+    input.addEventListener("change", () => {
+      settings.distance = Number(input.value);
+      saveSettings();
+      rebuild(false);
+    });
+  }
+
+  // ---------- Devices ----------
+  const sensors = createSensors();
+  if (!sensors.supported) $("#no-bt").hidden = false;
+  const kinds: DeviceKind[] = ["trainer", "power", "hr", "cadence", "click"];
+  const statusText = { none: "Not paired", connecting: "Connecting…", connected: "Connected", reconnecting: "Reconnecting…" };
+  function renderDevices() {
+    for (const kind of kinds) {
+      const row = $(`.devices [data-kind="${kind}"]`);
+      const state = sensors.state(kind);
+      const name = sensors.name(kind);
+      row.querySelector(".dev-status")!.textContent = state === "none" ? "Not paired" : `${name || "Device"} · ${statusText[state]}`;
+      row.classList.toggle("on", state === "connected");
+      row.querySelector("button")!.textContent = state === "none" ? "Pair" : "Forget";
+    }
+    $("#click-learn").hidden = sensors.state("click") === "none";
+    for (const metric of ["power", "cadence"] as const) {
+      const select = $<HTMLSelectElement>(`#src-${metric}`);
+      select.value = sensors.source(metric);
+    }
+  }
+  for (const kind of kinds) {
+    const row = $(`.devices [data-kind="${kind}"]`);
+    const button = row.querySelector("button")!;
+    if (!sensors.supported) button.disabled = true;
+    button.addEventListener("click", async () => {
+      if (sensors.state(kind) !== "none") {
+        sensors.forget(kind);
+        return;
+      }
+      try {
+        await sensors.pair(kind);
+      } catch (error) {
+        const message = (error as Error).name === "NotFoundError" ? "Nothing chosen" : (error as Error).message;
+        row.querySelector(".dev-status")!.textContent = message;
+      }
+    });
+  }
+  for (const metric of ["power", "cadence"] as const) {
+    $<HTMLSelectElement>(`#src-${metric}`).addEventListener("change", (event) => sensors.setSource(metric, (event.target as HTMLSelectElement).value as DeviceKind | "auto"));
+  }
+  sensors.onChange(renderDevices);
+  renderDevices();
+  // Live readings on the pairing screen.
+  setInterval(() => {
+    const r = sensors.read();
+    const set = (kind: DeviceKind, text: string) => ($(`.devices [data-kind="${kind}"] .dev-read`).textContent = sensors.state(kind) === "connected" ? text : "");
+    set("trainer", `${r.trainerSpeed !== null ? (r.trainerSpeed * 3.6).toFixed(1) + " km/h" : ""}`);
+    set("power", r.power !== null ? `${r.power} W` : "");
+    set("hr", r.hr !== null ? `${r.hr} bpm` : "");
+    set("cadence", r.cadence !== null ? `${r.cadence} rpm` : "");
+    set("click", sensors.clickMessage ? "ready" : "press a button");
+    if (sensors.state("power") === "none" && sensors.state("trainer") === "connected") set("trainer", `${r.power ?? 0} W · ${r.cadence ?? 0} rpm`);
+  }, 500);
+  for (const button of document.querySelectorAll<HTMLButtonElement>("[data-learn]")) {
+    button.addEventListener("click", async () => {
+      const which = button.dataset.learn!;
+      const text = $("#click-learn-text");
+      if (which === "reset") {
+        sensors.resetClick();
+        text.textContent = "Back to the standard Click layout.";
+        return;
+      }
+      text.textContent = `Press and release ${which === "plus" ? "+" : "−"} on the Click…`;
+      const ok = await sensors.learnClick(which as "plus" | "minus");
+      text.textContent = ok ? `Learned ${which === "plus" ? "+" : "−"}.` : "Nothing heard from the Click. Is it awake (press a button) and paired?";
+    });
+  }
+
+  // ---------- Strava ----------
+  let stravaConnected = false;
+  let stravaNotice = "";
+  async function refreshStrava() {
+    const text = $("#strava-text");
+    const actions = $("#strava-actions");
+    actions.replaceChildren();
+    try {
+      const response = await fetch("/api/strava/status", { credentials: "same-origin" });
+      if (!response.ok) throw new Error(String(response.status));
+      const status = (await response.json()) as { connected: boolean; name?: string; configured?: boolean };
+      stravaConnected = status.connected;
+      if (status.configured === false) {
+        text.textContent = "Strava isn't set up on this site yet. You can still download the GPX.";
+        return;
+      }
+      if (status.connected) {
+        text.textContent = `Connected as ${status.name ?? "you"}. Rides upload from the summary screen.`;
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "quiet";
+        button.textContent = "Disconnect";
+        button.addEventListener("click", async () => {
+          await fetch("/api/strava/disconnect", { method: "POST", credentials: "same-origin" });
+          refreshStrava();
+        });
+        actions.append(button);
+      } else {
+        text.textContent = "Not connected. Only the site owner's Strava account can connect.";
+        const link = document.createElement("a");
+        link.className = "strava-connect";
+        link.href = "/api/strava/connect";
+        link.textContent = "Connect with Strava";
+        actions.append(link);
+      }
+    } catch {
+      stravaConnected = false;
+      text.textContent = "Strava isn't available here (it needs the site's Cloudflare Worker). You can still download the GPX.";
+    }
+  }
+  const stravaResult = new URLSearchParams(location.search).get("strava");
+  if (stravaResult) {
+    history.replaceState(null, "", location.pathname);
+    const messages: Record<string, string> = {
+      connected: "Strava connected.",
+      cancelled: "Strava connection cancelled.",
+      scope: "Strava needs permission to upload activities. Connect again and leave that box ticked.",
+    };
+    stravaNotice = messages[stravaResult] ?? "";
+  }
+  refreshStrava().then(() => {
+    if (stravaNotice) $("#strava-text").textContent = `${stravaNotice} ${$("#strava-text").textContent}`;
+  });
+
+  // ---------- World, road and rider ----------
+  let world: World | null = null;
+  let session: RideSession | null = null;
+  let cyclist: Cyclist | null = null;
+  let route: RouteData | null = null;
+  let worldSeed = Math.floor(Math.random() * 1e9);
+  let roadSeed = Math.floor(Math.random() * 1e9);
+  let riding = false;
+  const shots: { url: string; label: string; blob: Blob }[] = [];
+
+  function makeSession() {
+    session?.dispose();
+    session = createRideSession({
+      route: route!,
+      sensors,
+      cyclist: cyclist!,
+      settings: rideSettings,
+      capture: () => world?.capture() ?? Promise.resolve(null),
+      onScreenshot(blob, label) {
+        shots.push({ url: URL.createObjectURL(blob), label, blob });
+        toast(`Screenshot: ${label}`);
+      },
+      onFinish: () => finishRide(),
+    });
+    session.pause(true);
+    session.setCamera("preview");
+    return session;
+  }
+
+  /** New route (and world, since the terrain is carved around the road). */
+  function rebuild(newPlace: boolean) {
+    if (riding) return;
+    startButton.disabled = true;
+    startButton.textContent = "Generating the road…";
+    loading.classList.remove("done");
+    loadingText.textContent = "Building the road…";
+    if (newPlace) roadSeed = Math.floor(Math.random() * 1e9);
+    // Let the loading screen paint before the (blocking) route generation.
+    requestAnimationFrame(() =>
+      setTimeout(() => {
+        world?.dispose();
+        world = null;
+        const plain = createTerrain(worldSeed);
+        const startAt = findRouteStart(plain, settings.profile, roadSeed);
+        route = generateRoute(plain, { seed: roadSeed, start: startAt, heading: startAt.heading, length: settings.distance * 1000, profile: settings.profile });
+        let climb = 0;
+        let top = -Infinity;
+        for (let i = 1; i < route.ys.length; i++) {
+          climb += Math.max(0, route.ys[i] - route.ys[i - 1]);
+          top = Math.max(top, route.ys[i]);
+        }
+        $("#course-text").textContent = `${settings.distance === 80 ? "Open road, up to 80 km" : `${settings.distance} km`} · ${Math.round(climb)} m of climbing · highest point ${Math.round(top)} m`;
+        if (!cyclist) cyclist = createCyclist(randomLook(settings.look));
+        makeSession();
+        world = createWorld({
+          canvas,
+          stage,
+          seed: worldSeed,
+          map: minimap,
+          ride: session!.hook,
+          startHours: 8 + Math.random() * 8,
+          onReady() {
+            loading.classList.add("done");
+            startButton.disabled = false;
+            startButton.textContent = "Start ride";
+          },
+          onHud(h) {
+            if (riding) $("#h-biome").textContent = `${session?.state.biome || h.biome} · ${h.weather} · ${h.time} · ${h.temperature} °C`;
+          },
+        });
+        if (!world) loadingText.textContent = "This browser couldn't start WebGL, which the world needs.";
+      }, 30),
+    );
+  }
+
+  $("#new-road").addEventListener("click", () => {
+    worldSeed = Math.floor(Math.random() * 1e9);
+    rebuild(true);
+  });
+  $("#reroll").addEventListener("click", () => {
+    settings.look = Math.floor(Math.random() * 1e9);
+    saveSettings();
+    cyclist = createCyclist(randomLook(settings.look));
+    session?.setCyclist(cyclist);
+  });
+
+  // ---------- Riding ----------
+  const toastBox = $("#h-toast");
+  let toastTimer = 0;
+  function toast(text: string) {
+    toastBox.textContent = text;
+    toastBox.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = window.setTimeout(() => toastBox.classList.remove("show"), 2200);
+  }
+
+  const rideButtons = ["camera", "shot", "pause", "finish"].map((a) => $<HTMLButtonElement>(`[data-action="${a}"]`));
+  startButton.addEventListener("click", () => {
+    if (!session || !world) return;
+    riding = true;
+    setup.hidden = true;
+    countdown();
+    session.setCamera("chase");
+    hud.hidden = false;
+    minimap.hidden = false;
+    rideButtons.forEach((b) => (b.hidden = false));
+    canvas.focus({ preventScroll: true });
+    requestAnimationFrame(drawHud);
+  });
+
+  function countdown() {
+    const box = $("#h-count");
+    box.hidden = false;
+    let n = 3;
+    const tick = () => {
+      if (n === 0) {
+        box.textContent = "Go";
+        session?.pause(false);
+        setTimeout(() => (box.hidden = true), 700);
+        return;
+      }
+      box.textContent = String(n--);
+      setTimeout(tick, 800);
+    };
+    tick();
+  }
+
+  const powerZones = [
+    [0.55, "#9aa0a6", "Recovery"],
+    [0.75, "#4f9bd9", "Endurance"],
+    [0.9, "#4cb05a", "Tempo"],
+    [1.05, "#f0c419", "Threshold"],
+    [1.2, "#f08a24", "VO2 max"],
+    [Infinity, "#e0412d", "Anaerobic"],
+  ] as const;
+  const hrZones = [
+    [0.6, "#9aa0a6"],
+    [0.7, "#4f9bd9"],
+    [0.8, "#4cb05a"],
+    [0.9, "#f0c419"],
+    [Infinity, "#e0412d"],
+  ] as const;
+  const profileCanvas = $<HTMLCanvasElement>("#h-profile");
+  let lastGear = -1;
+  function formatTime(seconds: number) {
+    const s = Math.floor(seconds);
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const sec = String(s % 60).padStart(2, "0");
+    return h ? `${h}:${String(m).padStart(2, "0")}:${sec}` : `${m}:${sec}`;
+  }
+
+  function drawHud() {
+    if (!riding || !session) return;
+    requestAnimationFrame(drawHud);
+    const s = session.state;
+    const p = Math.round(s.power3s);
+    $("#h-power").textContent = String(p);
+    $("#h-wkg").textContent = (s.power3s / settings.weight).toFixed(1);
+    $("#h-virtual").hidden = !s.virtualPower;
+    const zone = powerZones.find(([limit]) => s.power3s < settings.ftp * limit)!;
+    $("#h-zone").textContent = zone[2];
+    $("#h-zone").style.background = zone[1];
+    $("#h-speed").textContent = (s.speed * 3.6).toFixed(1);
+    $("#h-dist").textContent = (s.dist / 1000).toFixed(2);
+    $("#h-time").textContent = formatTime(s.time);
+    $("#h-climb").textContent = String(Math.round(s.climb));
+    $("#h-hr").textContent = s.hr ? String(s.hr) : "--";
+    const hrZone = hrZones.find(([limit]) => s.hr < settings.maxHr * limit)!;
+    $(".hud-right .hr dd").style.color = s.hr ? hrZone[1] : "";
+    $("#h-cad").textContent = s.cadence ? String(Math.round(s.cadence)) : "--";
+    $("#h-gear").textContent = String(s.gear + 1);
+    if (s.gear !== lastGear) {
+      if (lastGear >= 0) {
+        const gear = $(".hud-right .gear");
+        gear.classList.remove("pulse");
+        void gear.offsetWidth;
+        gear.classList.add("pulse");
+      }
+      lastGear = s.gear;
+    }
+    const grade = s.grade * 100;
+    $("#h-grade").textContent = (Math.abs(grade) < 0.05 ? 0 : grade).toFixed(1);
+    $("#h-grade-box").dataset.level = grade > 8 ? "4" : grade > 5 ? "3" : grade > 2 ? "2" : grade < -2 ? "down" : "1";
+    $("#h-paused").hidden = !s.paused || s.time === 0;
+    $("#h-devices").textContent = kinds
+      .filter((k) => sensors.state(k) !== "none")
+      .map((k) => `${{ trainer: "Trainer", power: "Power", hr: "HR", cadence: "Cadence", click: "Click" }[k]}${sensors.state(k) === "connected" ? "" : " (reconnecting)"}`)
+      .join(" · ");
+    drawProfile(s.dist);
+  }
+
+  function drawProfile(dist: number) {
+    if (!route) return;
+    const ratio = Math.min(2, devicePixelRatio);
+    const w = Math.round(profileCanvas.clientWidth * ratio);
+    const h = Math.round(profileCanvas.clientHeight * ratio);
+    if (!w || !h) return;
+    if (profileCanvas.width !== w || profileCanvas.height !== h) {
+      profileCanvas.width = w;
+      profileCanvas.height = h;
+    }
+    const ctx = profileCanvas.getContext("2d")!;
+    ctx.clearRect(0, 0, w, h);
+    // Whole route when short; otherwise a 12 km window, mostly ahead.
+    const span = Math.min(route.length, 12000);
+    const from = route.length <= 12000 ? 0 : Math.max(0, Math.min(route.length - span, dist - 2000));
+    let lo = Infinity;
+    let hi = -Infinity;
+    const steps = 240;
+    const ys: number[] = [];
+    for (let i = 0; i <= steps; i++) {
+      const d = from + (span * i) / steps;
+      const y = route.ys[Math.min(route.ys.length - 1, Math.round(d / route.spacing))];
+      ys.push(y);
+      lo = Math.min(lo, y);
+      hi = Math.max(hi, y);
+    }
+    hi = Math.max(hi, lo + 40);
+    const px = (i: number) => (i / steps) * w;
+    const py = (y: number) => h - 4 * ratio - ((y - lo) / (hi - lo)) * (h - 12 * ratio);
+    const done = Math.max(0, Math.min(steps, ((dist - from) / span) * steps));
+    for (let i = 0; i < steps; i++) {
+      const g = (ys[i + 1] - ys[i]) / (span / steps);
+      ctx.fillStyle = i < done ? "rgba(251,251,246,0.28)" : g > 0.08 ? "#e0412d" : g > 0.05 ? "#f08a24" : g > 0.02 ? "#f0c419" : g < -0.02 ? "#4f9bd9" : "#7cc47f";
+      ctx.globalAlpha = i < done ? 1 : 0.75;
+      ctx.beginPath();
+      ctx.moveTo(px(i), h);
+      ctx.lineTo(px(i), py(ys[i]));
+      ctx.lineTo(px(i + 1), py(ys[i + 1]));
+      ctx.lineTo(px(i + 1), h);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    const mx = px(done);
+    const my = py(ys[Math.min(steps, Math.round(done))]);
+    ctx.fillStyle = "#fbfbf6";
+    ctx.strokeStyle = "#1d2226";
+    ctx.lineWidth = 2 * ratio;
+    ctx.beginPath();
+    ctx.arc(mx, my, 5 * ratio, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Controls.
+  function shift(step: 1 | -1) {
+    if (!session || !riding) return;
+    session.shift(step);
+    if (!settings.virtualShifting) toast(`Gear ${session.state.gear + 1} (virtual shifting is off)`);
+  }
+  sensors.onShift(shift);
+  for (const button of document.querySelectorAll<HTMLButtonElement>("[data-shift]")) {
+    button.addEventListener("click", () => shift(Number(button.dataset.shift) as 1 | -1));
+  }
+  function togglePause() {
+    if (!session || session.state.finished) return;
+    const on = !session.state.paused;
+    session.pause(on);
+    $('[data-action="pause"]').setAttribute("aria-pressed", String(on));
+  }
+  $('[data-action="camera"]').addEventListener("click", () => session?.cycleCamera());
+  $('[data-action="shot"]').addEventListener("click", () => session?.screenshot());
+  $('[data-action="pause"]').addEventListener("click", togglePause);
+  $('[data-action="finish"]').addEventListener("click", () => {
+    if (session && confirm("End the ride here?")) finishRide();
+  });
+  document.querySelectorAll<HTMLButtonElement>(".bar-tools button").forEach((b) => b.addEventListener("click", () => canvas.focus({ preventScroll: true })));
+  window.addEventListener("keydown", (event) => {
+    const target = event.target as HTMLElement;
+    if (!riding || !session || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) || event.metaKey || event.ctrlKey || event.altKey) return;
+    const handled = () => event.preventDefault();
+    switch (event.code) {
+      case "ArrowUp": session.nudgePower(10); toast(`${session.keyboardPower} W`); return handled();
+      case "ArrowDown": session.nudgePower(-10); toast(`${session.keyboardPower} W`); return handled();
+      case "ArrowLeft": session.steer(-1); return handled();
+      case "ArrowRight": session.steer(1); return handled();
+      case "BracketRight": case "Equal": shift(1); return handled();
+      case "BracketLeft": case "Minus": shift(-1); return handled();
+      case "KeyC": session.cycleCamera(); return handled();
+      case "Digit1": session.setCamera("chase"); return handled();
+      case "Digit2": session.setCamera("close"); return handled();
+      case "Digit3": session.setCamera("side"); return handled();
+      case "Digit4": session.setCamera("first"); return handled();
+      case "Digit5": session.setCamera("preview"); return handled();
+      case "KeyK": session.screenshot(); return handled();
+      case "KeyP": case "Space": togglePause(); return handled();
+      case "KeyM": minimap.hidden = !minimap.hidden; return handled();
+    }
+  });
+
+  // ---------- Summary ----------
+  let finishedSamples: RideSample[] = [];
+  let finishedStart = new Date();
+  let finishedProfile = "hilly";
+
+  function finishRide() {
+    if (!session) return;
+    session.finish();
+    riding = false;
+    showSummary(session.samples, session.start, route?.profile ?? "hilly");
+  }
+
+  function showSummary(samples: RideSample[], start: Date, profile: string) {
+    finishedSamples = samples;
+    finishedStart = start;
+    finishedProfile = profile;
+    hud.hidden = true;
+    setup.hidden = true;
+    rideButtons.forEach((b) => (b.hidden = true));
+    summaryPanel.hidden = false;
+    minimap.hidden = true;
+    const s = summarize(samples);
+    const km = s.distance / 1000;
+    const rows: [string, string][] = [
+      ["Time", formatTime(s.time)],
+      ["Distance", `${km.toFixed(2)} km`],
+      ["Climbed", `${Math.round(s.climb)} m`],
+      ["Avg speed", `${(s.avgSpeed * 3.6).toFixed(1)} km/h`],
+      ["Avg power", `${Math.round(s.avgPower)} W`],
+      ["Normalized power", `${Math.round(s.normPower)} W`],
+      ["Max power", `${Math.round(s.maxPower)} W`],
+      ["Avg heart rate", s.avgHr ? `${s.avgHr} bpm` : "–"],
+      ["Avg cadence", s.avgCadence ? `${s.avgCadence} rpm` : "–"],
+      ["Energy", `${Math.round(s.kj)} kJ · ${Math.round(s.kcal)} kcal`],
+    ];
+    $("#totals").replaceChildren(
+      ...rows.map(([k, v]) => {
+        const div = document.createElement("div");
+        const dt = document.createElement("dt");
+        const dd = document.createElement("dd");
+        dt.textContent = k;
+        dd.textContent = v;
+        div.append(dt, dd);
+        return div;
+      }),
+    );
+    const name = $<HTMLInputElement>("#ride-name");
+    name.value = `${profile === "flat" ? "Flat" : "Hilly"} ${km.toFixed(1)} km · Experiment 004`;
+    $<HTMLTextAreaElement>("#ride-desc").value = `${Math.round(s.avgPower)} W average, ${Math.round(s.normPower)} W normalized, ${Math.round(s.climb)} m climbed on a generated road.`;
+    drawChart(samples);
+    drawRouteMap(samples);
+    const gallery = $("#gallery");
+    gallery.replaceChildren(
+      ...shots.map((shot, i) => {
+        const a = document.createElement("a");
+        a.href = shot.url;
+        a.download = `ride-${start.toISOString().slice(0, 10)}-${i + 1}.jpg`;
+        const img = document.createElement("img");
+        img.src = shot.url;
+        img.alt = shot.label;
+        const cap = document.createElement("span");
+        cap.textContent = shot.label;
+        a.append(img, cap);
+        return a;
+      }),
+    );
+    if (!shots.length) gallery.textContent = "No screenshots this time.";
+    $<HTMLButtonElement>("#upload").hidden = !stravaConnected;
+    $("#upload-text").textContent = stravaConnected ? "" : "Connect Strava on the setup screen to upload, or download the GPX.";
+  }
+
+  function drawChart(samples: RideSample[]) {
+    const chart = $<HTMLCanvasElement>("#chart");
+    const ratio = Math.min(2, devicePixelRatio);
+    const w = (chart.width = Math.round(chart.clientWidth * ratio));
+    const h = (chart.height = Math.round(chart.clientHeight * ratio));
+    const ctx = chart.getContext("2d")!;
+    ctx.clearRect(0, 0, w, h);
+    if (samples.length < 2) return;
+    const n = samples.length;
+    const x = (i: number) => (i / (n - 1)) * w;
+    // Elevation as a filled backdrop.
+    const lo = Math.min(...samples.map((s) => s.y));
+    const hi = Math.max(lo + 30, ...samples.map((s) => s.y));
+    ctx.fillStyle = "rgba(140,150,160,0.25)";
+    ctx.beginPath();
+    ctx.moveTo(0, h);
+    samples.forEach((s, i) => ctx.lineTo(x(i), h - ((s.y - lo) / (hi - lo)) * h * 0.6));
+    ctx.lineTo(w, h);
+    ctx.fill();
+    const line = (values: number[], max: number, colour: string) => {
+      ctx.strokeStyle = colour;
+      ctx.lineWidth = 1.5 * ratio;
+      ctx.beginPath();
+      values.forEach((v, i) => (i ? ctx.lineTo(x(i), h - (v / max) * h * 0.95) : ctx.moveTo(x(i), h - (v / max) * h * 0.95)));
+      ctx.stroke();
+    };
+    // 10 s smoothed power.
+    const smooth = samples.map((_, i) => {
+      let sum = 0;
+      let k = 0;
+      for (let j = Math.max(0, i - 9); j <= i; j++, k++) sum += samples[j].power;
+      return sum / k;
+    });
+    line(smooth, Math.max(...smooth, settings.ftp * 1.3), "#e0412d");
+    if (samples.some((s) => s.hr)) line(samples.map((s) => s.hr), 220, "#4f9bd9");
+  }
+
+  function drawRouteMap(samples: RideSample[]) {
+    const map = $<HTMLCanvasElement>("#route-map");
+    const ratio = Math.min(2, devicePixelRatio);
+    const w = (map.width = Math.round(map.clientWidth * ratio));
+    const h = (map.height = Math.round(map.clientHeight * ratio));
+    const ctx = map.getContext("2d")!;
+    ctx.clearRect(0, 0, w, h);
+    if (samples.length < 2) return;
+    const xs = samples.map((s) => s.x);
+    const zs = samples.map((s) => s.z);
+    const minX = Math.min(...xs);
+    const maxX = Math.max(...xs);
+    const minZ = Math.min(...zs);
+    const maxZ = Math.max(...zs);
+    const scale = Math.min((w - 30 * ratio) / Math.max(1, maxX - minX), (h - 30 * ratio) / Math.max(1, maxZ - minZ));
+    const ox = (w - (maxX - minX) * scale) / 2;
+    const oz = (h - (maxZ - minZ) * scale) / 2;
+    ctx.lineWidth = 3 * ratio;
+    ctx.lineJoin = "round";
+    ctx.strokeStyle = "#e0412d";
+    ctx.beginPath();
+    samples.forEach((s, i) => {
+      const px = ox + (s.x - minX) * scale;
+      const pz = oz + (s.z - minZ) * scale;
+      if (i) ctx.lineTo(px, pz);
+      else ctx.moveTo(px, pz);
+    });
+    ctx.stroke();
+    const dot = (s: RideSample, colour: string) => {
+      ctx.fillStyle = colour;
+      ctx.beginPath();
+      ctx.arc(ox + (s.x - minX) * scale, oz + (s.z - minZ) * scale, 5 * ratio, 0, Math.PI * 2);
+      ctx.fill();
+    };
+    dot(samples[0], "#4cb05a");
+    dot(samples[samples.length - 1], "#1d2226");
+  }
+
+  function gpxText() {
+    return toGpx(finishedSamples, { name: $<HTMLInputElement>("#ride-name").value || "Virtual ride", start: finishedStart });
+  }
+  $("#download").addEventListener("click", () => {
+    const blob = new Blob([gpxText()], { type: "application/gpx+xml" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `ride-${finishedStart.toISOString().slice(0, 16).replace(":", "")}.gpx`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  });
+  $("#upload").addEventListener("click", async () => {
+    const button = $<HTMLButtonElement>("#upload");
+    const text = $("#upload-text");
+    button.disabled = true;
+    text.textContent = "Uploading…";
+    try {
+      const response = await fetch("/api/strava/upload", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          gpx: gpxText(),
+          name: $<HTMLInputElement>("#ride-name").value,
+          description: $<HTMLTextAreaElement>("#ride-desc").value,
+          externalId: `exp004-${finishedStart.getTime()}`,
+        }),
+      });
+      const result = (await response.json()) as { id?: number; error?: string };
+      if (!response.ok || !result.id) throw new Error(result.error ?? `Upload failed (${response.status})`);
+      text.textContent = "Uploaded. Strava is processing the ride…";
+      for (let attempt = 0; attempt < 30; attempt++) {
+        await new Promise((r) => setTimeout(r, 2000));
+        const status = (await (await fetch(`/api/strava/upload/${result.id}`, { credentials: "same-origin" })).json()) as { activityId?: number; error?: string; status?: string };
+        if (status.error) throw new Error(status.error);
+        if (status.activityId) {
+          clearSavedRide();
+          text.replaceChildren("Done: ");
+          const link = document.createElement("a");
+          link.href = `https://www.strava.com/activities/${status.activityId}`;
+          link.target = "_blank";
+          link.rel = "noopener";
+          link.textContent = "view it on Strava";
+          text.append(link, ". Add your screenshots there.");
+          return;
+        }
+      }
+      text.textContent = "Strava is still processing; it'll appear in your feed shortly.";
+      clearSavedRide();
+    } catch (error) {
+      text.textContent = (error as Error).message;
+      button.disabled = false;
+    }
+  });
+  $("#again").addEventListener("click", () => {
+    clearSavedRide();
+    location.reload();
+  });
+
+  // An unfinished ride from last time (closed tab or crash).
+  const saved = loadSavedRide();
+  if (saved) {
+    $("#recover").hidden = false;
+    const last = saved.samples[saved.samples.length - 1];
+    $("#recover-text").textContent = `${new Date(saved.start).toLocaleString()} · ${(last.dist / 1000).toFixed(1)} km · ${formatTime(last.t)}`;
+    $("#recover-open").addEventListener("click", () => showSummary(saved.samples, new Date(saved.start), saved.profile));
+    $("#recover-discard").addEventListener("click", () => {
+      clearSavedRide();
+      $("#recover").hidden = true;
+    });
+  }
+
+  window.addEventListener("pagehide", () => world?.dispose(), { once: true });
+  rebuild(true);
+</script>
+
+<style is:global>
+  html, body { height: 100%; }
+  body { overflow: hidden; }
+  .world-app { display: flex; flex-direction: column; height: 100svh; }
+  .world-bar {
+    position: relative; z-index: 5; display: flex; align-items: center; justify-content: space-between; gap: 10px 12px;
+    padding: 10px max(16px, calc((100% - 880px) / 2)); background: var(--desk);
+    border-bottom: 1px solid color-mix(in srgb, var(--desk-ink) 12%, transparent);
+  }
+  .bar-title { display: flex; align-items: baseline; gap: 8px; font-size: 19px; font-style: italic; white-space: nowrap; }
+  .bar-title .home { color: var(--desk-ink); font-style: normal; text-decoration: none; }
+  .bar-title .home:hover { color: var(--accent); }
+  .bar-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .bar-tools button, .help summary {
+    padding: 4px 9px; border: 1px solid color-mix(in srgb, var(--desk-ink) 22%, transparent); border-radius: 3px;
+    background: transparent; color: var(--desk-ink); font-family: var(--serif); font-size: 16px; cursor: pointer; list-style: none;
+  }
+  .bar-tools button[hidden] { display: none; }
+  .bar-tools button:hover, .help summary:hover { border-color: var(--accent); }
+  .bar-tools button[aria-pressed="true"] { background: var(--desk-ink); color: var(--desk); }
+  .help { position: relative; }
+  .help summary::-webkit-details-marker { display: none; }
+  .help-panel {
+    position: absolute; right: 0; top: calc(100% + 8px); width: min(380px, calc(100vw - 32px)); padding: 14px 18px;
+    background: var(--paper); color: var(--paper-ink); border: 1px dashed var(--pencil); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.25); font-size: 16px;
+  }
+  .help-panel table { border-collapse: collapse; width: 100%; }
+  .help-panel th { padding: 3px 12px 3px 0; text-align: left; font-weight: 400; white-space: nowrap; vertical-align: top; }
+  .help-panel td { padding: 3px 0; }
+  .help-panel p { margin: 10px 0 0; color: var(--pencil); font-style: italic; }
+  kbd { padding: 0 4px; border: 1px solid color-mix(in srgb, currentColor 35%, transparent); border-radius: 3px; font-family: var(--serif); font-size: 0.9em; }
+
+  .stage { position: relative; flex: 1; min-height: 0; overflow: hidden; background: #8aa4b8; }
+  #world { display: block; width: 100%; height: 100%; touch-action: none; outline: none; }
+  .minimap {
+    position: absolute; right: 16px; bottom: 92px; width: 150px; height: 150px; border-radius: 50%;
+    box-shadow: 0 0 0 2px rgba(251, 251, 246, 0.8), 0 6px 20px rgba(0, 0, 0, 0.3); pointer-events: none; z-index: 2;
+  }
+  .minimap[hidden] { display: none; }
+
+  /* ---------- HUD ---------- */
+  .ride-hud { position: absolute; inset: 0; pointer-events: none; color: #fbfbf6; font-variant-numeric: tabular-nums; z-index: 2; }
+  .ride-hud[hidden] { display: none; }
+  .ride-hud dl { margin: 0; }
+  .ride-hud dt { font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; opacity: 0.75; }
+  .ride-hud dd { margin: 0; font-size: 26px; line-height: 1.05; }
+  .ride-hud small { font-size: 13px; opacity: 0.8; }
+  .hud-power, .hud-left, .hud-right, .hud-grade, .hud-biome, .hud-devices {
+    position: absolute; background: rgba(16, 20, 24, 0.55); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+    border: 1px solid rgba(251, 251, 246, 0.14); border-radius: 10px;
+  }
+  .hud-power { top: 14px; left: 50%; transform: translateX(-50%); padding: 8px 22px 10px; text-align: center; display: grid; justify-items: center; }
+  .hud-power .big { font-size: 52px; line-height: 1; font-weight: 600; letter-spacing: -0.02em; }
+  .hud-power .big small { font-size: 20px; margin-left: 3px; }
+  .hud-power .sub { font-size: 15px; opacity: 0.85; }
+  .hud-power .virtual { color: #f0c419; }
+  .hud-power .zone { margin-top: 5px; padding: 1px 10px; border-radius: 99px; font-size: 12px; color: #111; font-weight: 600; letter-spacing: 0.04em; }
+  .hud-left { top: 14px; left: 14px; padding: 10px 14px; display: grid; gap: 6px; }
+  .hud-right { top: 14px; right: 14px; padding: 10px 14px; display: grid; gap: 6px; text-align: right; }
+  .hud-right .gear.pulse dd { animation: gear-pulse 0.45s ease-out; }
+  @keyframes gear-pulse { 0% { transform: scale(1.35); color: #f0c419; } 100% { transform: scale(1); } }
+  .hud-right .gear dd { transform-origin: right center; }
+  .hud-grade { top: 220px; right: 14px; padding: 6px 14px; font-size: 28px; font-weight: 600; }
+  .hud-grade[data-level="2"] { background: rgba(170, 130, 0, 0.7); }
+  .hud-grade[data-level="3"] { background: rgba(200, 100, 20, 0.75); }
+  .hud-grade[data-level="4"] { background: rgba(190, 40, 30, 0.8); }
+  .hud-grade[data-level="down"] { background: rgba(40, 100, 170, 0.7); }
+  .hud-shift { position: absolute; right: 14px; top: 280px; display: grid; gap: 8px; pointer-events: auto; }
+  .hud-shift button {
+    width: 48px; height: 48px; border-radius: 50%; border: 1px solid rgba(251, 251, 246, 0.5); background: rgba(16, 20, 24, 0.5);
+    color: #fbfbf6; font-size: 24px; cursor: pointer;
+  }
+  .hud-shift button:active { background: rgba(251, 251, 246, 0.4); }
+  .hud-biome { left: 14px; top: 240px; padding: 5px 10px; font-size: 14px; font-style: italic; }
+  .hud-biome:empty, .hud-devices:empty { display: none; }
+  .hud-devices { left: 14px; bottom: 92px; padding: 4px 10px; font-size: 13px; opacity: 0.9; }
+  .hud-profile { position: absolute; left: 14px; right: 14px; bottom: 12px; width: calc(100% - 28px); height: 70px; border-radius: 8px; background: rgba(16, 20, 24, 0.4); }
+  .hud-toast {
+    position: absolute; left: 50%; top: 160px; transform: translate(-50%, -6px); padding: 6px 14px; border-radius: 99px;
+    background: rgba(16, 20, 24, 0.7); font-size: 15px; opacity: 0; transition: opacity 0.3s, transform 0.3s;
+  }
+  .hud-toast.show { opacity: 1; transform: translate(-50%, 0); }
+  .hud-paused, .hud-count {
+    position: absolute; inset: 0; display: grid; place-content: center; font-size: 64px; font-style: italic;
+    text-shadow: 0 2px 20px rgba(0, 0, 0, 0.5);
+  }
+  .hud-paused[hidden], .hud-count[hidden] { display: none; }
+  .hud-count { font-size: 120px; font-weight: 600; font-style: normal; }
+
+  /* ---------- Setup and summary panels ---------- */
+  .ride-panel {
+    position: absolute; z-index: 3; top: 14px; left: 14px; bottom: 14px; width: min(460px, calc(100% - 28px)); overflow-y: auto;
+    padding: 20px 22px 24px; background: var(--paper); color: var(--paper-ink); border-radius: 6px;
+    box-shadow: 0 16px 50px rgba(0, 0, 0, 0.35); font-size: 16px;
+  }
+  .ride-panel[hidden] { display: none; }
+  .ride-panel.summary { left: 50%; transform: translateX(-50%); width: min(760px, calc(100% - 28px)); }
+  .ride-panel h1 { margin: 0; font-size: 30px; font-style: italic; font-weight: 400; }
+  .ride-panel h2 { margin: 20px 0 8px; font-size: 15px; font-variant: small-caps; letter-spacing: 0.08em; color: var(--red); font-weight: 400; }
+  .ride-panel .lede { margin: 6px 0 0; color: var(--pencil); font-style: italic; }
+  .ride-panel .note { margin: 6px 0; color: var(--pencil); font-size: 14px; font-style: italic; }
+  .ride-panel .note.warn { color: var(--red); }
+  .ride-panel button, .strava-connect {
+    padding: 6px 12px; border: 1px solid var(--paper-ink); border-radius: 4px; background: var(--paper-ink); color: var(--paper);
+    font-family: var(--serif); font-size: 15px; cursor: pointer; text-decoration: none; display: inline-block;
+  }
+  .ride-panel button.quiet { background: transparent; color: var(--paper-ink); }
+  .ride-panel button:disabled { opacity: 0.5; cursor: default; }
+  .ride-panel button:focus-visible, .ride-panel input:focus-visible, .ride-panel select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .strava-connect { background: #fc4c02; border-color: #fc4c02; color: #fff; }
+  .ride-panel .row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+  .ride-panel .start { width: 100%; margin-top: 22px; padding: 12px; font-size: 19px; background: var(--red); border-color: var(--red); color: #fff; }
+  .row .start { width: auto; margin-top: 0; padding: 6px 14px; font-size: 16px; }
+  .devices { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+  .devices li {
+    display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 10px; padding: 8px 10px;
+    border: 1px dashed color-mix(in srgb, var(--paper-ink) 30%, transparent); border-radius: 5px;
+  }
+  .devices li.on { border-style: solid; border-color: #4cb05a; }
+  .dev-name { display: grid; }
+  .dev-status { font-size: 13px; color: var(--pencil); font-style: italic; }
+  .dev-read { font-variant-numeric: tabular-nums; font-size: 15px; }
+  .click-learn { margin-top: 8px; padding: 8px 10px; border-left: 3px solid var(--accent); }
+  .click-learn p { margin: 0; font-size: 14px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 14px; margin-top: 10px; }
+  .grid2 label, .wide { display: grid; gap: 3px; font-size: 14px; color: var(--pencil); }
+  .wide { margin-top: 8px; }
+  .unit { display: flex; align-items: center; gap: 6px; color: var(--paper-ink); }
+  .ride-panel input[type="number"], .ride-panel input[type="text"], .ride-panel textarea, .ride-panel select {
+    width: 100%; padding: 5px 7px; border: 1px solid color-mix(in srgb, var(--paper-ink) 30%, transparent); border-radius: 4px;
+    background: transparent; color: var(--paper-ink); font-family: var(--serif); font-size: 16px;
+  }
+  .unit input[type="number"] { width: 80px; }
+  .unit input[type="range"] { flex: 1; }
+  .check { display: flex; gap: 8px; align-items: flex-start; margin-top: 12px; font-size: 15px; }
+  .choice { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  .choice label { cursor: pointer; }
+  .choice input { position: absolute; opacity: 0; }
+  .choice span { display: block; padding: 6px 12px; border: 1px solid color-mix(in srgb, var(--paper-ink) 30%, transparent); border-radius: 4px; font-size: 14px; }
+  .choice input:checked + span { background: var(--paper-ink); color: var(--paper); }
+  .choice input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .recover { margin-top: 14px; padding: 10px 12px; background: color-mix(in srgb, var(--accent) 12%, transparent); border-radius: 5px; }
+  .recover p { margin: 0; }
+  .totals { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px 16px; margin: 16px 0; }
+  .totals dt { font-size: 12px; color: var(--pencil); text-transform: uppercase; letter-spacing: 0.06em; }
+  .totals dd { margin: 0; font-size: 22px; font-variant-numeric: tabular-nums; }
+  .chart { width: 100%; height: 160px; display: block; }
+  .route-map { width: 100%; height: 220px; display: block; margin-top: 10px; background: color-mix(in srgb, var(--paper-ink) 5%, transparent); border-radius: 5px; }
+  .gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px; color: var(--pencil); font-style: italic; }
+  .gallery a { display: grid; gap: 3px; color: var(--paper-ink); text-decoration: none; font-size: 13px; }
+  .gallery img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 4px; }
+
+  .loading {
+    position: absolute; inset: 0; z-index: 4; display: grid; place-content: center; gap: 6px; text-align: center; background: var(--paper);
+    background-image: linear-gradient(var(--grid-major) 1px, transparent 1px), linear-gradient(90deg, var(--grid-major) 1px, transparent 1px),
+      linear-gradient(var(--grid-minor) 1px, transparent 1px), linear-gradient(90deg, var(--grid-minor) 1px, transparent 1px);
+    background-size: 100px 100px, 100px 100px, 20px 20px, 20px 20px; color: var(--paper-ink); transition: opacity 0.9s ease, visibility 0.9s;
+  }
+  .loading.done { opacity: 0; visibility: hidden; }
+  .loading p { margin: 0; }
+  .loading-title { font-size: 17px; font-variant: small-caps; letter-spacing: 0.06em; color: var(--red); }
+  .loading-text { font-size: 24px; font-style: italic; }
+
+  @media (max-width: 760px) {
+    .world-bar { padding: 8px 12px; }
+    .bar-title .label { display: none; }
+    .hud-power .big { font-size: 38px; }
+    .ride-hud dd { font-size: 20px; }
+    .hud-left, .hud-right { padding: 6px 10px; }
+    .hud-grade { top: 190px; font-size: 22px; }
+    .hud-shift { top: 240px; }
+    .hud-biome { top: 200px; }
+    .minimap { width: 96px; height: 96px; }
+    .grid2 { grid-template-columns: 1fr; }
+  }
+</style>
