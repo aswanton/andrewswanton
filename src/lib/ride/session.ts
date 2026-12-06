@@ -40,6 +40,8 @@ export interface RideState {
 }
 
 const SAVE_KEY = "ride-004";
+/** Seconds a ride needs before it is worth recovering (or overwriting a saved one). */
+const MIN_SAVED = 30;
 
 export interface SavedRide {
   start: number;
@@ -120,6 +122,8 @@ export function createRideSession(opts: {
   let cameraReady = false;
 
   function save() {
+    // The setup screen's paused preview has no samples; saving it would wipe an unfinished ride.
+    if (samples.length <= MIN_SAVED) return;
     try {
       const saved: SavedRide = { start, samples, profile: route.profile, look: cyclist.look };
       localStorage.setItem(SAVE_KEY, JSON.stringify(saved));
@@ -132,8 +136,12 @@ export function createRideSession(opts: {
     const fx = -Math.sin(point.heading);
     const fz = -Math.cos(point.heading);
     const g = cyclist.group.position;
+    cyclist.setFirstPerson(cameraMode === "first");
     if (cameraMode === "first") {
-      posTarget.set(g.x + fx * 0.15, g.y + 1.62, g.z + fz * 0.15);
+      // From the rider's eyes (their head is hidden in this view).
+      cyclist.group.updateMatrixWorld();
+      posTarget.copy(cyclist.eye);
+      cyclist.group.localToWorld(posTarget);
       field.at(state.dist + 25, ahead);
       lookTarget.set(ahead.x + rx * lane, ahead.y + 1.4, ahead.z + rz * lane);
     } else {
@@ -380,7 +388,7 @@ export type RideSession = ReturnType<typeof createRideSession>;
 export function loadSavedRide(): SavedRide | null {
   try {
     const saved = JSON.parse(localStorage.getItem(SAVE_KEY) ?? "null") as SavedRide | null;
-    return saved && saved.samples?.length > 30 ? saved : null;
+    return saved && saved.samples?.length > MIN_SAVED ? saved : null;
   } catch {
     return null;
   }
