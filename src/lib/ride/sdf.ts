@@ -309,3 +309,67 @@ export function meshSdf(f: (p: Vec3) => number, min: Vec3, max: Vec3, h: number)
   }
   return { positions, normals, indices: new Uint32Array(tris) };
 }
+
+/**
+ * Taubin smoothing (alternate shrink and inflate steps of the umbrella operator, so the shape
+ * keeps its volume): irons out the small bumps where blended shapes meet without melting the
+ * larger forms. `hold` (0..1 per vertex) keeps chosen vertices still. Normals are recomputed.
+ */
+export function smoothMesh(mesh: Mesh, passes: number, hold?: (v: number) => number): Mesh {
+  const P = mesh.positions;
+  const I = mesh.indices;
+  const n = P.length / 3;
+  // Neighbour lists from the triangle edges (CSR layout).
+  const degree = new Uint32Array(n);
+  for (let t = 0; t < I.length; t++) degree[I[t]] += 2;
+  const start = new Uint32Array(n + 1);
+  for (let v = 0; v < n; v++) start[v + 1] = start[v] + degree[v];
+  const fill = start.slice(0, n);
+  const nb = new Uint32Array(start[n]);
+  for (let t = 0; t < I.length; t += 3)
+    for (let e = 0; e < 3; e++) {
+      const a = I[t + e];
+      const b = I[t + ((e + 1) % 3)];
+      nb[fill[a]++] = b;
+      nb[fill[b]++] = a;
+    }
+  const keep = new Float32Array(n);
+  for (let v = 0; v < n; v++) keep[v] = hold ? 1 - Math.min(1, Math.max(0, hold(v))) : 1;
+  const next = new Float32Array(P.length);
+  const step = (k: number) => {
+    for (let v = 0; v < n; v++) {
+      let x = 0, y = 0, z = 0;
+      const c = start[v + 1] - start[v];
+      for (let j = start[v]; j < start[v + 1]; j++) {
+        const u = nb[j];
+        x += P[u * 3];
+        y += P[u * 3 + 1];
+        z += P[u * 3 + 2];
+      }
+      const w = c ? k * keep[v] : 0;
+      next[v * 3] = P[v * 3] + w * (x / c - P[v * 3]);
+      next[v * 3 + 1] = P[v * 3 + 1] + w * (y / c - P[v * 3 + 1]);
+      next[v * 3 + 2] = P[v * 3 + 2] + w * (z / c - P[v * 3 + 2]);
+    }
+    P.set(next);
+  };
+  for (let i = 0; i < passes; i++) {
+    step(0.5);
+    step(-0.53);
+  }
+  // Area-weighted face normals, summed at the corners.
+  const N = new Float32Array(P.length);
+  for (let t = 0; t < I.length; t += 3) {
+    const [a, b, c] = [I[t], I[t + 1], I[t + 2]];
+    const ab: Vec3 = [P[b * 3] - P[a * 3], P[b * 3 + 1] - P[a * 3 + 1], P[b * 3 + 2] - P[a * 3 + 2]];
+    const ac: Vec3 = [P[c * 3] - P[a * 3], P[c * 3 + 1] - P[a * 3 + 1], P[c * 3 + 2] - P[a * 3 + 2]];
+    const f = cross(ab, ac);
+    for (const v of [a, b, c]) for (let k = 0; k < 3; k++) N[v * 3 + k] += f[k];
+  }
+  for (let v = 0; v < n; v++) {
+    const l = Math.hypot(N[v * 3], N[v * 3 + 1], N[v * 3 + 2]) || 1;
+    for (let k = 0; k < 3; k++) N[v * 3 + k] /= l;
+  }
+  mesh.normals = N;
+  return mesh;
+}

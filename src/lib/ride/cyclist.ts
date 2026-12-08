@@ -8,6 +8,7 @@
 // - on steep climbs they stand and the bike rocks under them.
 // Bike frame: forward is −Z, up is +Y, the rider's right is +X; the tyres touch y = 0.
 import * as THREE from "three";
+import { sunglasses } from "./glasses";
 import { createBike } from "./bike";
 import { BIND_INPUT, B, BONE_COUNT, fitRider, solvePose, type Body, type Frame3, type Pose, type PoseInput } from "./rider-fit";
 import { buildRider, type HelmetMesh, type KitMesh, type RiderMeshes } from "./rider-shape";
@@ -448,9 +449,12 @@ export function createCyclist(look: CyclistLook) {
 
   const kit = keep(kitMaterial(look));
   const helmetMat = keep(helmetMaterial(look));
-  // Tinted, mirrored lenses that still let the eyes show through a little, as real ones do up close.
-  const lensMat = keep(new THREE.MeshPhysicalMaterial({ color: look.lenses, roughness: 0.04, metalness: 0.4, clearcoat: 1, iridescence: 1, iridescenceIOR: 1.7, envMapIntensity: 1.4, transparent: true, opacity: 0.78, depthWrite: false }));
-  const frameMat = keep(new THREE.MeshStandardMaterial({ color: "#111111", roughness: 0.4 }));
+  // Mirrored lenses, nearly opaque as real ones look from outside: a tinted metal coat reflecting
+  // a small sky-and-road panorama, so they flash with the sky rather than show the eyes.
+  const lensMat = keep(
+    new THREE.MeshPhysicalMaterial({ color: new THREE.Color(look.lenses).lerp(new THREE.Color("#ffffff"), 0.3), roughness: 0.1, metalness: 1, clearcoat: 1, clearcoatRoughness: 0.05, iridescence: 0.6, iridescenceIOR: 1.6, envMap: mirrorSky(), side: THREE.DoubleSide, transparent: true, opacity: 0.95, depthWrite: false }),
+  );
+  const frameMat = keep(new THREE.MeshPhysicalMaterial({ color: "#15171a", roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.15 }));
   const strapMat = keep(new THREE.MeshStandardMaterial({ color: "#1a1a1a", roughness: 0.8 }));
 
   function attach(geometry: THREE.BufferGeometry, material: THREE.Material, bone: number) {
@@ -484,23 +488,19 @@ export function createCyclist(look: CyclistLook) {
     attach(kitGeometry(m.shoes[1]), kit, B.footR);
     attach(helmetGeometry(m.helmet), helmetMat, B.head);
 
-    // Wraparound glasses: a curved shield, a thin brow bar and arms back over the ears.
-    const lensR = 0.104 * s;
-    const centre = new THREE.Vector3(0, 0.024 * s, -0.015 * s);
-    const lens = attach(new THREE.SphereGeometry(lensR, 36, 10, Math.PI * 1.5 - 1.25, 2.5, 1.26, 0.52), lensMat, B.head);
-    lens.position.copy(centre);
+    // Sport sunglasses: one wrapped shield lens with a half-rim along its top, arms back over the ears.
+    const shades = sunglasses(s);
+    const lens = attach(shades.lens, lensMat, B.head);
     lens.castShadow = false;
-    const onLens = (phi: number, theta: number) =>
-      new THREE.Vector3(-lensR * Math.cos(phi) * Math.sin(theta), lensR * Math.cos(theta), lensR * Math.sin(phi) * Math.sin(theta)).add(centre);
-    const brow: THREE.Vector3[] = [];
-    for (let k = 0; k <= 12; k++) brow.push(onLens(Math.PI * 1.5 - 1.25 + (2.5 * k) / 12, 1.27).multiplyScalar(1.004));
-    attach(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(brow), 40, 0.0028 * s, 6), frameMat, B.head);
+    lens.renderOrder = 2;
+    attach(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(shades.rim), 64, 0.0026 * s, 6), frameMat, B.head);
     for (const side of [-1, 1]) {
-      const end = onLens(Math.PI * 1.5 - side * 1.25, 1.36);
-      const arm = new THREE.CatmullRomCurve3([end, new THREE.Vector3(side * 0.08 * s, 0.04 * s, 0.0), new THREE.Vector3(side * 0.078 * s, 0.036 * s, 0.03 * s), new THREE.Vector3(side * 0.072 * s, 0.024 * s, 0.048 * s)]);
-      attach(new THREE.TubeGeometry(arm, 16, 0.0022 * s, 5), frameMat, B.head);
-      // Helmet straps: in front of and behind the ear, meeting below it, then under the chin.
       const P = (x: number, y: number, z: number) => new THREE.Vector3(side * x * s, y * s, z * s);
+      const end = shades.ends[side < 0 ? 0 : 1];
+      const arm = new THREE.CatmullRomCurve3([end, P(0.081, 0.039, -0.035), P(0.083, 0.04, 0.0), P(0.08, 0.036, 0.035), P(0.072, 0.024, 0.052)]);
+      const armGeo = new THREE.TubeGeometry(arm, 24, 0.0026 * s, 6);
+      attach(armGeo, frameMat, B.head);
+      // Helmet straps: in front of and behind the ear, meeting below it, then under the chin.
       const strap = (points: THREE.Vector3[]) => attach(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points), 20, 0.0032 * s, 5), strapMat, B.head);
       strap([P(0.081, 0.045, -0.018), P(0.074, 0.0, -0.022), P(0.064, -0.045, -0.028), P(0.058, -0.062, -0.028)]);
       strap([P(0.079, 0.04, 0.05), P(0.077, 0.0, 0.03), P(0.066, -0.045, -0.012), P(0.058, -0.062, -0.028)]);
@@ -622,3 +622,26 @@ export function createCyclist(look: CyclistLook) {
 }
 
 export type Cyclist = ReturnType<typeof createCyclist>;
+
+/** A tiny sky-over-road panorama for the lenses to mirror (equirectangular, no lights needed). */
+let skyTexture: THREE.CanvasTexture | null = null;
+function mirrorSky(): THREE.Texture | null {
+  if (skyTexture) return skyTexture;
+  if (typeof document === "undefined") return null;
+  const canvas = document.createElement("canvas");
+  canvas.width = 64;
+  canvas.height = 32;
+  const g = canvas.getContext("2d")!;
+  const grad = g.createLinearGradient(0, 0, 0, 32);
+  grad.addColorStop(0, "#5d8fd6");
+  grad.addColorStop(0.42, "#cfe2f5");
+  grad.addColorStop(0.5, "#f4f6f2");
+  grad.addColorStop(0.53, "#6f7a5a");
+  grad.addColorStop(1, "#2a2c28");
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 64, 32);
+  skyTexture = new THREE.CanvasTexture(canvas);
+  skyTexture.mapping = THREE.EquirectangularReflectionMapping;
+  skyTexture.colorSpace = THREE.SRGBColorSpace;
+  return skyTexture;
+}

@@ -5,7 +5,7 @@
 // Every vertex also records where it sits relative to the kit's edges (jersey hem, collar and
 // cuffs, the shorts' grippers, sock tops), so the shader can draw crisp lines, and the jersey
 // gets coordinates for its print. Pure maths, so it can be tested in Node.
-import { add, cross, dot, frameFrom, length, meshSdf, normalize, scale, shapeBounds, shapeDistance, smax, smin, sub, type Mesh, type Shape, type Vec3 } from "./sdf.ts";
+import { add, cross, dot, frameFrom, length, meshSdf, smoothMesh, normalize, scale, shapeBounds, shapeDistance, smax, smin, sub, type Mesh, type Shape, type Vec3 } from "./sdf.ts";
 import { B, BONE_COUNT, type Fit, type Frame3, type Pose } from "./rider-fit.ts";
 
 export const REGION = { body: 0, head: 3, hand: 4, shoe: 5 } as const;
@@ -300,7 +300,7 @@ export function buildBody(fit: Fit, bind: Pose, cell = 0.0085): BodyMesh {
   const parts = bodyParts(fit, bind);
   const [lo, hi] = boundsOf(parts, 0.03);
   const index = new PartIndex(parts, 0.07 * s, 0.04 * s);
-  const mesh = meshSdf(index.field, lo, hi, cell * s);
+  const mesh = smoothMesh(meshSdf(index.field, lo, hi, cell * s), 8);
   const count = mesh.positions.length / 3;
   const skinIndex = new Uint16Array(count * 4);
   const skinWeight = new Float32Array(count * 4);
@@ -402,41 +402,30 @@ export function buildHead(fit: Fit, cell = 0.0034): KitMesh {
   put(E(0, 0.062, -0.03, 0.062, 0.06, 0.062), 0.02);
   put(E(0, 0.036, -0.083, 0.05, 0.0105, female ? 0.011 : 0.0135), 0.012);
   put(E(0, 0.018, 0.0, 0.069, 0.058, 0.08), 0.02);
-  // Midface, cheekbones and their arches back to the ears, the mouth's muzzle.
-  put(E(0, -0.01, -0.058, 0.05, 0.042, 0.04), 0.018);
-  put(E(0, -0.048, -0.08, 0.033, 0.028, 0.022), 0.016);
-  // The lower face as one smooth mass: cheeks, the chewing muscles and the floor of the mouth,
-  // tapering from the cheekbones to the chin. Jaw and chin stand just proud of it.
-  put(E(0, -0.03, -0.048, 0.058, 0.062, 0.054), 0.02);
-  // Jaw: the angle below the ear, the body of the jaw forward to a squared chin.
-  for (const side of [-1, 1]) {
-    put(E(side * 0.051, 0.008, -0.056, 0.018, 0.011, 0.02), 0.018);
-    // Below the eye and beside the nose: fills the face out between the bones.
-    put(E(side * 0.034, -0.012, -0.07, 0.02, 0.022, 0.022), 0.016);
-    put(C([side * 0.056, 0.006, -0.048], [side * 0.064, 0.004, -0.01], 0.0065, 0.006), 0.012);
-
-    put(C([side * 0.056, -0.012, 0.002], [side * 0.052, -0.06, -0.006], 0.0095 * jaw, 0.0095 * jaw), 0.016);
-    put(C([side * 0.052, -0.06, -0.006], [side * 0.02, -0.088, -0.078], 0.0095 * jaw, 0.011 * jaw), 0.016);
-  }
-  put(E(0, -0.083, -0.09, 0.021 * jaw, 0.016, 0.014), 0.012);
+  // The face as a few broad, softly blended masses (stylised rather than anatomical, so no
+  // seams or hollows catch the light): midface under the eyes, the cheeks and jaw as one
+  // tapering mass, the muzzle round the mouth and a squared chin.
+  put(E(0, -0.006, -0.06, 0.054, 0.04, 0.04), 0.03);
+  put(E(0, -0.036, -0.05, 0.05 * jaw, 0.048, 0.05), 0.03);
+  put(E(0, -0.05, -0.078, 0.03, 0.026, 0.024), 0.025);
+  put(E(0, -0.079, -0.082, 0.021 * jaw, 0.015, 0.017), 0.02);
+  for (const side of [-1, 1]) put(E(side * 0.046, 0.004, -0.058, 0.018, 0.013, 0.022), 0.03);
   // Lips.
-  put(E(0, -0.0445, -0.0975, 0.021, female ? 0.0065 : 0.0055, 0.0085), 0.005);
-  put(E(0, -0.0555, -0.096, 0.019, female ? 0.0075 : 0.0065, 0.0085), 0.005);
+  put(E(0, -0.0445, -0.0925, 0.0175, female ? 0.0065 : 0.0055, 0.0075), 0.008);
+  put(E(0, -0.0555, -0.091, 0.016, female ? 0.0075 : 0.0065, 0.0075), 0.008);
   // Nose: a straight bridge, the tip, the wings either side and the column between the nostrils.
-  put(C([0, 0.023, -0.093], [0, -0.011, -0.114], 0.0058, 0.0078), 0.008);
-  put(E(0, -0.008, -0.1, 0.0135, 0.021, 0.0095), 0.01);
-  put(E(0, -0.016, -0.1135, 0.0092, 0.0088, 0.0095), 0.008);
-  for (const side of [-1, 1]) put(E(side * 0.011, -0.024, -0.1035, 0.0066, 0.0058, 0.0074), 0.006);
-  put(E(0, -0.0265, -0.108, 0.0045, 0.0038, 0.007), 0.005);
+  put(C([0, 0.023, -0.093], [0, -0.011, -0.112], 0.006, 0.008), 0.012);
+  put(E(0, -0.008, -0.098, 0.0135, 0.021, 0.0095), 0.014);
+  put(E(0, -0.016, -0.111, 0.0092, 0.0088, 0.0095), 0.01);
+  for (const side of [-1, 1]) put(E(side * 0.01, -0.023, -0.102, 0.0068, 0.006, 0.0074), 0.009);
   // Ears, turned out from the skull about 25°.
   const earNormal = (side: number): Vec3 => [side * Math.cos(0.44), 0, -Math.sin(0.44)];
   const earFrame = (side: number) => frameFrom([0, 1, 0.22], earNormal(side));
   const earCentre = (side: number): Vec3 => [side * 0.075, 0.006, 0.016];
   for (const side of [-1, 1]) put({ kind: "ellipsoid", c: P(...earCentre(side)), f: earFrame(side), r: [0.03 * s, 0.0075 * s, 0.0175 * s] }, 0.006, EAR);
   // Neck: the column, the two muscles from behind the ears to the breastbone, the larynx.
-  put(C([0, -0.03, 0.02], [0, -0.11, 0.016], 0.052, 0.055), 0.02);
-  for (const side of [-1, 1]) put(C([side * 0.05, -0.035, 0.035], [side * 0.016, -0.115, -0.026], 0.011, 0.008), 0.015);
-  if (!female) put(E(0, -0.098, -0.04, 0.0085, 0.012, 0.006), 0.008);
+  put(C([0, -0.03, 0.026], [0, -0.11, 0.018], 0.046, 0.054), 0.015);
+  for (const side of [-1, 1]) put(C([side * 0.046, -0.04, 0.03], [side * 0.016, -0.115, -0.022], 0.012, 0.01), 0.03);
 
   if (body.hair === "long") put(E(0, -0.04, 0.07, 0.07, 0.085, 0.045), 0.02, HAIR);
   if (body.hair === "ponytail") {
@@ -458,10 +447,9 @@ export function buildHead(fit: Fit, cell = 0.0034): KitMesh {
   const eyes = [-1, 1].map((side) => E(...eyeAt(side), EYE_R, EYE_R, EYE_R));
   const lids = [-1, 1].map((side) => E(...eyeAt(side), EYE_R + 0.0014, EYE_R + 0.0012, EYE_R + 0.0012));
   const openings = [-1, 1].map((side): Shape => ({ kind: "ellipsoid", c: P(side * 0.031, 0.0198, -0.094), f: frameFrom([side, 0.12, 0], [0, 1, 0]), r: [0.0142 * s, 0.0047 * s, 0.0048 * s] }));
-  const creases = [-1, 1].map((side) => E(side * 0.031, 0.0278, -0.0935, 0.0125, 0.0008, 0.0035));
   const conchas = [-1, 1].map((side): Shape => ({ kind: "ellipsoid", c: add(P(...earCentre(side)), scale(earNormal(side), 0.006 * s)), f: earFrame(side), r: [0.016 * s, 0.006 * s, 0.0085 * s] }));
   const nostrils = [-1, 1].map((side) => E(side * 0.0062, -0.0285, -0.109, 0.0032, 0.0022, 0.0042));
-  const mouth = E(0, -0.0502, -0.104, 0.0215, 0.0009, 0.008);
+  const mouth = E(0, -0.0502, -0.101, 0.0165, 0.0007, 0.006);
   const index = new PartIndex(parts, 0.03 * s, 0.02 * s);
   const base = index.field;
   const field = (p: Vec3) => {
@@ -469,15 +457,14 @@ export function buildHead(fit: Fit, cell = 0.0034): KitMesh {
     for (const c of sockets) d = smax(d, -shapeDistance(p, c), 0.005 * s);
     for (const l of lids) d = smin(d, shapeDistance(p, l), 0.004 * s);
     for (const o of openings) d = smax(d, -shapeDistance(p, o), 0.0012 * s);
-    for (const c of creases) d = smax(d, -shapeDistance(p, c), 0.0015 * s);
     for (const e of eyes) d = smin(d, shapeDistance(p, e), 0.0008 * s);
     for (const c of conchas) d = smax(d, -shapeDistance(p, c), 0.003 * s);
     for (const n of nostrils) d = smax(d, -shapeDistance(p, n), 0.0015 * s);
-    d = smax(d, -shapeDistance(p, mouth), 0.0012 * s);
+    d = smax(d, -shapeDistance(p, mouth), 0.002 * s);
     return d;
   };
   const [lo, hi] = boundsOf(parts, 0.015 * s);
-  const mesh = meshSdf(field, lo, hi, cell * fit.s);
+  const mesh = smoothMesh(meshSdf(field, lo, hi, cell * fit.s), 3);
   const count = mesh.positions.length / 3;
   const kit = new Float32Array(count * 4);
   const pat = new Float32Array(count * 4);
@@ -575,7 +562,7 @@ export function buildHand(fit: Fit, side: number, cell = 0.003): KitMesh {
 
   const [lo, hi] = boundsOf(parts, 0.01 * s);
   const index = new PartIndex(parts, 0.025 * s, 0.015 * s);
-  const mesh = meshSdf(index.field, lo, hi, cell * fit.s);
+  const mesh = smoothMesh(meshSdf(index.field, lo, hi, cell * fit.s), 3);
   const count = mesh.positions.length / 3;
   const kit = new Float32Array(count * 4);
   const pat = new Float32Array(count * 4);
@@ -620,7 +607,7 @@ export function buildShoe(fit: Fit, side: number, cell = 0.004): KitMesh {
 
   const [lo, hi] = boundsOf(parts, 0.012);
   const index = new PartIndex(parts, 0.03, 0.02);
-  const mesh = meshSdf(index.field, lo, hi, cell * s);
+  const mesh = smoothMesh(meshSdf(index.field, lo, hi, cell * s), 2);
   const count = mesh.positions.length / 3;
   const kit = new Float32Array(count * 4);
   const pat = new Float32Array(count * 4);
