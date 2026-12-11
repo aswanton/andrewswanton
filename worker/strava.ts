@@ -1,4 +1,4 @@
-// Strava for Experiment 004, locked to one athlete.
+// Strava for Experiment 003, locked to one athlete.
 //
 // - Strava sign-in needs the app's client secret, so the exchange happens here, not in the page.
 // - Only STRAVA_ATHLETE_ID may connect: anyone else's token is revoked on the spot.
@@ -25,7 +25,7 @@ interface Session {
 const STRAVA = "https://www.strava.com";
 const SESSION = "strava_session";
 const STATE = "strava_state";
-const RETURN = "/experiment-004/";
+const RETURN = "/experiment-003/";
 const MAX_GPX = 25 * 1024 * 1024;
 
 const configured = (env: Env) => !!(env.STRAVA_CLIENT_ID && env.STRAVA_CLIENT_SECRET && env.STRAVA_ATHLETE_ID && env.SESSION_KEY);

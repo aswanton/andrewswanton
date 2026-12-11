@@ -1,4 +1,4 @@
-// Experiment 003: an endless procedurally generated world. Streams terrain chunks from
+// The procedural world: an endless generated landscape (once Experiment 003, now archived at src/pages/_world.astro). Streams terrain chunks from
 // workers around the viewer, with plants, water, wildlife, sky and weather.
 import * as THREE from "three";
 // First: it hooks every lit material so the sea can light and colour it (see underwater.ts).
@@ -14,7 +14,7 @@ import { CHUNK_SIZE, GRASS_CELL, INSTANCE_STRIDE, PLANTS } from "./species";
 import { Biome, BIOME_NAMES, createTerrain, newSample, WaterKind, type Terrain } from "./terrain";
 import type { RouteData } from "../ride/route";
 
-/** Ride mode (Experiment 004): a road through the world and a controller that drives the camera. */
+/** Ride mode (Experiment 003): a road through the world and a controller that drives the camera. */
 export interface RideHook {
   route: RouteData;
   /** Runs every frame in place of the walking controls; must place the camera. */

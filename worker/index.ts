@@ -1,5 +1,5 @@
 // The site's Cloudflare Worker. Everything is static files except /api/*, which only serves
-// Strava for Experiment 004 (see strava.ts).
+// Strava for Experiment 003 (see strava.ts).
 import { handleStrava, type Env } from "./strava";
 
 interface Bindings extends Env {

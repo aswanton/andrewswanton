@@ -4,7 +4,7 @@
   "name": "andrewswanton",
   "compatibility_date": "2026-11-01",
   // A static site: the Astro build output is served as is. The small Worker script only
-  // answers /api/* (Strava uploads for Experiment 004); its secrets are set in the dashboard.
+  // answers /api/* (Strava uploads for Experiment 003); its secrets are set in the dashboard.
   "main": "worker/index.ts",
   "assets": {
     "directory": "./dist",
